@@ -48,4 +48,128 @@ public class Fnv1a32Tests
     {
         Assert.Equal(0xCFEFF006u, Fnv1a32.Hash("org-01/sales/order/order-12345"u8));
     }
+
+    /// <summary>
+    /// The specification's partition key maps to partition 6 of 32.
+    /// </summary>
+    [Fact]
+    public void PartitionMatchesSpecTestVector()
+    {
+        Assert.Equal(6, Fnv1a32.Partition("org-01/sales/order/order-12345", 32));
+    }
+
+    /// <summary>
+    /// The empty key hashes to the offset basis, so it maps to <c>0x811C9DC5 mod 32 = 5</c>.
+    /// </summary>
+    [Fact]
+    public void PartitionOfEmptyKeyUsesOffsetBasis()
+    {
+        Assert.Equal(5, Fnv1a32.Partition(string.Empty, 32));
+    }
+
+    /// <summary>
+    /// Partition is the published hash modulo the partition count.
+    /// </summary>
+    /// <param name="key">The partition key.</param>
+    /// <param name="expected">The expected partition at N=32.</param>
+    [Theory]
+    [InlineData("a", 12)]
+    [InlineData("foobar", 8)]
+    public void PartitionIsHashModuloCount(string key, int expected)
+    {
+        Assert.Equal(expected, Fnv1a32.Partition(key, 32));
+    }
+
+    /// <summary>
+    /// Non-ASCII keys are hashed as UTF-8, not as UTF-16 or Latin-1.
+    /// </summary>
+    /// <param name="key">The non-ASCII partition key.</param>
+    /// <param name="expectedHash">The FNV-1a-32 hash of the key's UTF-8 bytes.</param>
+    /// <param name="expectedPartition">The expected partition at N=32.</param>
+    [Theory]
+    [InlineData("Zürich", 0xD7007F20u, 0)]
+    [InlineData("日本", 0x9F26EE51u, 17)]
+    public void PartitionHashesNonAsciiKeysAsUtf8(string key, uint expectedHash, int expectedPartition)
+    {
+        Assert.Equal(expectedHash, Fnv1a32.Hash(Encoding.UTF8.GetBytes(key)));
+        Assert.Equal(expectedPartition, Fnv1a32.Partition(key, 32));
+    }
+
+    /// <summary>
+    /// The UTF-8 hash differs from the Latin-1 hash of the same text, so the encoding matters.
+    /// </summary>
+    [Fact]
+    public void PartitionDoesNotUseLatin1()
+    {
+        Assert.Equal(0xD7007F20u, Fnv1a32.Hash([0x5A, 0xC3, 0xBC, 0x72, 0x69, 0x63, 0x68]));
+        Assert.Equal(0xDC81153Du, Fnv1a32.Hash(Encoding.Latin1.GetBytes("Zürich")));
+    }
+
+    /// <summary>
+    /// A partition count below one is rejected.
+    /// </summary>
+    /// <param name="partitionCount">The invalid partition count.</param>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(int.MinValue)]
+    public void PartitionRejectsCountBelowOne(int partitionCount)
+    {
+        var exception = Assert.Throws<ArgumentOutOfRangeException>(() => Fnv1a32.Partition("key", partitionCount));
+        Assert.Equal("partitionCount", exception.ParamName);
+    }
+
+    /// <summary>
+    /// A null key is rejected.
+    /// </summary>
+    [Fact]
+    public void PartitionRejectsNullKey()
+    {
+        var exception = Assert.Throws<ArgumentNullException>(() => Fnv1a32.Partition(null!, 32));
+        Assert.Equal("partitionKey", exception.ParamName);
+    }
+
+    /// <summary>
+    /// The partition is always in <c>[0, partitionCount)</c>, including hashes with the top bit set.
+    /// </summary>
+    /// <param name="partitionCount">The partition count.</param>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(32)]
+    [InlineData(1024)]
+    [InlineData(int.MaxValue)]
+    public void PartitionIsWithinRange(int partitionCount)
+    {
+        string[] keys = [string.Empty, "a", "foobar", "org-01/sales/order/order-12345", "Zürich", "日本"];
+        foreach (var key in keys)
+        {
+            var expected = (int)(Fnv1a32.Hash(Encoding.UTF8.GetBytes(key)) % (uint)partitionCount);
+            var partition = Fnv1a32.Partition(key, partitionCount);
+            Assert.Equal(expected, partition);
+            Assert.InRange(partition, 0, partitionCount - 1);
+        }
+    }
+
+    /// <summary>
+    /// A key longer than the stack buffer gives the same result as hashing its UTF-8 bytes.
+    /// </summary>
+    /// <param name="length">The number of characters in the key.</param>
+    [Theory]
+    [InlineData(255)]
+    [InlineData(256)]
+    [InlineData(257)]
+    [InlineData(10_000)]
+    public void PartitionOfLongKeyMatchesHash(int length)
+    {
+        var key = string.Create(length, 0, static (span, _) =>
+        {
+            for (var i = 0; i < span.Length; i++)
+            {
+                span[i] = i % 3 == 0 ? 'ü' : (char)('a' + (i % 26));
+            }
+        });
+        var expected = (int)(Fnv1a32.Hash(Encoding.UTF8.GetBytes(key)) % 32u);
+        Assert.Equal(expected, Fnv1a32.Partition(key, 32));
+    }
 }
