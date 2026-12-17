@@ -71,7 +71,7 @@ jobs:
           findings = []
           for path in pathlib.Path(os.environ["SARIF_DIR"]).glob("*.sarif"):
               for run in json.loads(path.read_text(encoding="utf-8"))["runs"]:
-                  components = [run["tool"]["driver"], *run["tool"].get("extensions", [])]
+                  components = [run["tool"]["driver"]] + run["tool"].get("extensions", [])
                   severities = {}
                   for component in components:
                       for rule in component.get("rules", []):
