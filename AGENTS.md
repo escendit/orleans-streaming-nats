@@ -70,6 +70,17 @@ dotnet restore --locked-mode && dotnet build -c Release && dotnet test
 - **Secret scan**: runs [Betterleaks](https://github.com/betterleaks/betterleaks) over the full git history with
   `.gitleaks.toml`.
 
+`.github/workflows/codeql.yml` runs CodeQL (C#, manual build) on the same triggers. Results are uploaded to code
+scanning, and the job fails if any alert is high or critical (security severity 7.0 or higher).
+
+`.github/workflows/dependency-review.yml` has two jobs:
+
+- **Submit dependency snapshot** (pushes to `main` and pull requests): restores the solution and submits the resolved
+  NuGet graph (Component Detection) to the dependency graph. The static graph cannot resolve central package
+  management or transitive packages.
+- **Review dependencies** (pull requests): fails on any new dependency with a known vulnerability, or on a license
+  outside the allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC.
+
 Workflow rules:
 
 - The workflow has `permissions: contents: read`. Grant more only per job, and only when that job needs it.
