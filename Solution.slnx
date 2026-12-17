@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Orleans/">
+    <Project Path="src/Orleans/Escendit.Orleans.Streaming.Nats/Escendit.Orleans.Streaming.Nats.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/Orleans/">
+    <Project Path="tests/Orleans/Escendit.Orleans.Streaming.Nats.IntegrationTests/Escendit.Orleans.Streaming.Nats.IntegrationTests.csproj" />
+    <Project Path="tests/Orleans/Escendit.Orleans.Streaming.Nats.Tests/Escendit.Orleans.Streaming.Nats.Tests.csproj" />
+  </Folder>
+</Solution>
