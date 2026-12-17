@@ -55,6 +55,51 @@ dotnet restore --locked-mode && dotnet build -c Release && dotnet test
   `packages.lock.json` files. CI restores in locked mode (`CI=true`) and fails on a stale lock file.
 - Lock files must not be edited by hand.
 
+## CI
+
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests, and on manual dispatch. It has two jobs:
+
+- **Build, test, pack**:
+  1. Guard: fails if a `Microsoft.Orleans.*` `PackageVersion` doesn't use `$(OrleansVersion)`, or if a project sets
+     `Version`/`VersionOverride` on a `Microsoft.Orleans.*` `PackageReference`.
+  2. `dotnet restore --locked-mode`, then build Release.
+  3. Unit tests, then integration tests (these use Docker on `ubuntu-latest`).
+  4. `dotnet pack`.
+
+  The job uploads xUnit TRX test results (`test-results` artifact) and the packages (`packages` artifact).
+- **Secret scan**: runs [Betterleaks](https://github.com/betterleaks/betterleaks) over the full git history with
+  `.gitleaks.toml`.
+
+Workflow rules:
+
+- The workflow has `permissions: contents: read`. Grant more only per job, and only when that job needs it.
+- Pin every action to a full commit SHA and put the version in a comment
+  (`uses: actions/checkout@<sha> # v7.0.1`). When you update an action, update the SHA and the comment together.
+- Pin downloaded tools to a version and a SHA-256 checksum (see the Betterleaks install step).
+
+## Secrets
+
+Betterleaks runs in CI and as a [pre-commit](https://pre-commit.com) hook (`.pre-commit-config.yaml`). Install the hook
+once per clone:
+
+```sh
+pre-commit install
+```
+
+After that, every commit scans the staged diff and is rejected if it contains a secret. To scan by hand:
+
+```sh
+pre-commit run betterleaks                                # staged changes
+betterleaks git . --config .gitleaks.toml --redact        # full history, like CI
+```
+
+- `.gitleaks.toml` extends the built-in Betterleaks rules. Betterleaks never loads it automatically, so always
+  pass `--config .gitleaks.toml`.
+- If a finding is a false positive, add a narrow `filter` to `.gitleaks.toml` with a comment explaining why, or put
+  `betterleaks:allow` on that line. Never disable a rule wholesale.
+- If a real secret is committed, rotate it. Removing it from history is not enough.
+- Keep the Betterleaks version in `.pre-commit-config.yaml` (`rev`) the same as in `ci.yml` (`BETTERLEAKS_VERSION`).
+
 ## Conventions
 
 - C# files: UTF-8 with BOM, file-scoped namespaces, `using` directives inside the namespace, and the
