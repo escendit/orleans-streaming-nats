@@ -152,23 +152,28 @@ public class Fnv1a32Tests
     }
 
     /// <summary>
-    /// A key longer than the stack buffer gives the same result as hashing its UTF-8 bytes.
+    /// Keys on both sides of the stack buffer size give the same result as hashing their UTF-8 bytes.
     /// </summary>
     /// <param name="length">The number of characters in the key.</param>
+    /// <param name="nonAscii">Whether every third character is a two-byte UTF-8 character.</param>
+    /// <param name="expectedByteCount">The UTF-8 byte count of the key.</param>
     [Theory]
-    [InlineData(255)]
-    [InlineData(256)]
-    [InlineData(257)]
-    [InlineData(10_000)]
-    public void PartitionOfLongKeyMatchesHash(int length)
+    [InlineData(255, false, 255)]
+    [InlineData(256, false, 256)]
+    [InlineData(257, false, 257)]
+    [InlineData(192, true, 256)]
+    [InlineData(193, true, 258)]
+    [InlineData(10_000, true, 13_334)]
+    public void PartitionOfLongKeyMatchesHash(int length, bool nonAscii, int expectedByteCount)
     {
-        var key = string.Create(length, 0, static (span, _) =>
+        var key = string.Create(length, nonAscii, static (span, nonAscii) =>
         {
             for (var i = 0; i < span.Length; i++)
             {
-                span[i] = i % 3 == 0 ? 'ü' : (char)('a' + (i % 26));
+                span[i] = nonAscii && i % 3 == 0 ? 'ü' : (char)('a' + (i % 26));
             }
         });
+        Assert.Equal(expectedByteCount, Encoding.UTF8.GetByteCount(key));
         var expected = (int)(Fnv1a32.Hash(Encoding.UTF8.GetBytes(key)) % 32u);
         Assert.Equal(expected, Fnv1a32.Partition(key, 32));
     }
