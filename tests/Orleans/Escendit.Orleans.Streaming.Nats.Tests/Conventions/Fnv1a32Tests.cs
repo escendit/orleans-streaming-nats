@@ -96,6 +96,33 @@ public class Fnv1a32Tests
     }
 
     /// <summary>
+    /// A surrogate pair is hashed as one four-byte UTF-8 sequence, the same as JavaScript's <c>TextEncoder</c>.
+    /// </summary>
+    [Fact]
+    public void PartitionHashesSurrogatePairAsOneCodePoint()
+    {
+        Assert.Equal(0xB8F2D250u, Fnv1a32.Hash([0xF0, 0x9F, 0x98, 0x80, 0x78]));
+        Assert.Equal(16, Fnv1a32.Partition("😀x", 32));
+    }
+
+    /// <summary>
+    /// A lone surrogate is hashed as U+FFFD (<c>EF BF BD</c>), the same as JavaScript's <c>TextEncoder</c>.
+    /// </summary>
+    /// <remarks>
+    /// The keys are literals in the method body, not <c>[InlineData]</c> arguments: attribute strings are stored
+    /// as UTF-8 in metadata, so a lone surrogate would not survive.
+    /// </remarks>
+    [Fact]
+    public void PartitionHashesLoneSurrogateAsReplacementCharacter()
+    {
+        Assert.Equal(0x763177EDu, Fnv1a32.Hash([0x61, 0xEF, 0xBF, 0xBD, 0x62]));
+        Assert.Equal(13, Fnv1a32.Partition("a\uD800b", 32));
+
+        Assert.Equal(0x03479C4Au, Fnv1a32.Hash([0xEF, 0xBF, 0xBD]));
+        Assert.Equal(10, Fnv1a32.Partition("\uDC00", 32));
+    }
+
+    /// <summary>
     /// The UTF-8 hash differs from the Latin-1 hash of the same text, so the encoding matters.
     /// </summary>
     [Fact]
