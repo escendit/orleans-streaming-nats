@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Orleans/Escendit.Orleans.Streaming.Nats/Escendit.Orleans.Streaming.Nats.csproj" />
+  </ItemGroup>
+</Project>

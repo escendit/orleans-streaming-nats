@@ -1,0 +1,32 @@
+<Project>
+  <!--
+    Central package management. Exact versions only: no floating versions and no ranges.
+    The lock files (packages.lock.json) pin the full transitive graph.
+  -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
+  <!-- Versioning: the package version follows the Orleans version (see Directory.Build.props). -->
+  <PropertyGroup>
+    <OrleansVersion>10.4.2</OrleansVersion>
+    <!-- Optional fourth version component for re-releases against the same Orleans version. -->
+    <PackageRevision></PackageRevision>
+  </PropertyGroup>
+  <!-- Orleans: every Microsoft.Orleans.* entry uses $(OrleansVersion). -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.Orleans.Streaming" Version="$(OrleansVersion)" />
+    <PackageVersion Include="Microsoft.Orleans.TestingHost" Version="$(OrleansVersion)" />
+  </ItemGroup>
+  <!-- Build tooling -->
+  <ItemGroup>
+    <PackageVersion Include="Escendit.Tools.Branding" Version="2.0.0" />
+    <PackageVersion Include="Escendit.Tools.CodeAnalysis.NetAnalyzers" Version="0.6.0" />
+    <PackageVersion Include="Escendit.Tools.CodeAnalysis.StyleCopAnalyzers" Version="0.6.0" />
+    <PackageVersion Include="Escendit.Tools.CodeAnalysis.xUnitAnalyzers" Version="0.1.0" />
+  </ItemGroup>
+  <!-- Testing -->
+  <ItemGroup>
+    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4" />
+  </ItemGroup>
+</Project>
