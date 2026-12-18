@@ -252,7 +252,7 @@ public class NatsHeaderValueEncodingTests
     }
 
     /// <summary>
-    /// A raw header value with characters outside printable US-ASCII (other than space and tab) is rejected: NATS
+    /// A raw header value with characters outside printable US-ASCII (other than space) is rejected: NATS
     /// header values can't contain them, so the value wasn't encoded.
     /// </summary>
     /// <param name="headerValue">The header value.</param>
@@ -280,5 +280,24 @@ public class NatsHeaderValueEncodingTests
         // Assert
         Assert.True(decoded);
         Assert.Equal("abc d", value);
+    }
+
+    /// <summary>
+    /// A tab inside the header value is rejected: the encoder always percent-encodes it, so the value wasn't
+    /// encoded. Tabs around the value are still optional whitespace.
+    /// </summary>
+    /// <param name="headerValue">The header value.</param>
+    [Theory]
+    [InlineData("a\tb")]
+    [InlineData(" a\tb ")]
+    [InlineData("\"a\tb\"")]
+    public void DecodeRejectsTabInsideValue(string headerValue)
+    {
+        // Act
+        var decoded = NatsHeaderValueEncoding.TryDecode(headerValue, out var value);
+
+        // Assert
+        Assert.False(decoded);
+        Assert.Null(value);
     }
 }

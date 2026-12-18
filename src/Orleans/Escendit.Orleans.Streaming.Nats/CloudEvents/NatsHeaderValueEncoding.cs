@@ -22,8 +22,9 @@ using System.Text.Unicode;
 /// <para>
 /// <see cref="TryDecode(string, out string?)"/> first removes optional whitespace around the value and unescapes an
 /// RFC 7230 quoted string, for compatibility with older encoders. It then performs a single round of
-/// percent-decoding. It accepts lower-case hex and characters that didn't need encoding, and rejects broken percent
-/// sequences and bytes that aren't valid UTF-8, such as the overlong <c>%C0%A0</c>.
+/// percent-decoding. It accepts lower-case hex and characters that didn't need encoding, and rejects control
+/// characters (including a tab inside the value), broken percent sequences, and bytes that aren't valid UTF-8, such
+/// as the overlong <c>%C0%A0</c>.
 /// </para>
 /// </remarks>
 internal static class NatsHeaderValueEncoding
@@ -93,7 +94,7 @@ internal static class NatsHeaderValueEncoding
         var trimmed = headerValue.AsSpan().Trim([Space, Tab]);
         foreach (var c in trimmed)
         {
-            if (c != Tab && c is < Space or > LastUnencoded)
+            if (c is < Space or > LastUnencoded)
             {
                 return false;
             }
