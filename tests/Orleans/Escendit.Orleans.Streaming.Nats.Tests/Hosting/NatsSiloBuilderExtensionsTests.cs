@@ -5,6 +5,7 @@ namespace Escendit.Orleans.Streaming.Nats.Tests.Hosting;
 
 using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.Provider;
+using Escendit.Orleans.Streaming.Nats.Tests.Provider;
 using global::Orleans;
 using global::Orleans.Hosting;
 using global::Orleans.Runtime;
@@ -180,6 +181,29 @@ public sealed class NatsSiloBuilderExtensionsTests
 
         var lifetime = services.GetRequiredKeyedService<NatsStreamProviderLifetime>(ProviderName);
         Assert.Contains(lifetime, GetParticipantsOfThisLibrary<ISiloLifecycle>(builder, services));
+    }
+
+    /// <summary>
+    /// Each provider verifies or provisions its streams when the silo starts, with a participant of its own.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task StreamProvisioningParticipatesInTheSiloLifecycle()
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName);
+        builder.AddNatsStreams(OtherProviderName);
+        await using var services = builder.Services.BuildServiceProvider();
+        var lifecycle = new FakeLifecycle();
+
+        foreach (var participant in GetParticipantsOfThisLibrary<ISiloLifecycle>(builder, services).OfType<NatsStreamProvisioningParticipant>())
+        {
+            participant.Participate(lifecycle);
+        }
+
+        Assert.Equal(
+            [$"{nameof(NatsStreamProvisioningParticipant)}-{ProviderName}", $"{nameof(NatsStreamProvisioningParticipant)}-{OtherProviderName}"],
+            lifecycle.Subscriptions.Select(subscription => subscription.ObserverName));
     }
 
     /// <summary>

@@ -1,0 +1,143 @@
+﻿// Licensed to the Escendit GmbH under one or more agreements.
+// The Escendit GmbH licenses this file to you under the Apache License 2.0.
+
+namespace Escendit.Orleans.Streaming.Nats.Provider;
+
+using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Conventions;
+using Escendit.Orleans.Streaming.Nats.Diagnostics;
+using global::Orleans.Runtime;
+using Microsoft.Extensions.Logging;
+using NATS.Client.JetStream.Models;
+
+/// <summary>
+/// Verifies or provisions the two JetStream streams of a provider: the event stream
+/// (<see cref="NatsStreamOptions.StreamName"/>), which must capture <c>{SubjectPrefix}.&gt;</c>, and the dead-letter
+/// stream (<see cref="NatsStreamOptions.DeadLetterStreamName"/>), which must capture
+/// <c>{DeadLetterSubjectPrefix}.&gt;</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// With <see cref="NatsStreamOptions.ProvisionStreams"/> off, the streams are only verified: each must exist, and one
+/// of its subjects must cover the expected subject (<see cref="NatsSubjectFilter.Covers"/>), so <c>events.&gt;</c>,
+/// <c>*.&gt;</c>, and <c>&gt;</c> all capture <c>events.&gt;</c>. A stream is never created or changed.
+/// </para>
+/// <para>
+/// The problems of both streams are collected, and reported together in one
+/// <see cref="OrleansConfigurationException"/>, one line per stream. A stream that can't be read at all, for example
+/// because the server is unreachable or the connection lacks the permission, stops at once.
+/// </para>
+/// </remarks>
+internal sealed class NatsStreamProvisioner
+{
+    private readonly string _providerName;
+    private readonly NatsStreamOptions _options;
+    private readonly INatsJetStreamStreamClient _client;
+    private readonly ILogger _logger;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="NatsStreamProvisioner"/> class.
+    /// </summary>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="options">The options of the provider.</param>
+    /// <param name="client">Reads, creates, and updates the streams.</param>
+    /// <param name="logger">Logs the verified streams.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="providerName"/> is empty or white space only.</exception>
+    public NatsStreamProvisioner(
+        string providerName,
+        NatsStreamOptions options,
+        INatsJetStreamStreamClient client,
+        ILogger<NatsStreamProvisioner> logger)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(providerName);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        _providerName = providerName;
+        _options = options;
+        _client = client;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Verifies or provisions the streams.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the requests.</param>
+    /// <returns>A task that completes when both streams are usable.</returns>
+    /// <exception cref="OrleansConfigurationException">A stream is missing, doesn't capture its subject, or can't be
+    /// read.</exception>
+    public async Task EnsureStreamsAsync(CancellationToken cancellationToken)
+    {
+        var failures = new List<string>();
+        foreach (var (streamName, subject) in GetExpectedStreams())
+        {
+            var failure = await EnsureStreamAsync(streamName, subject, cancellationToken);
+            if (failure is not null)
+            {
+                failures.Add(FormatFailure(streamName, failure));
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            throw new OrleansConfigurationException(string.Join(Environment.NewLine, failures));
+        }
+    }
+
+    private static bool Captures(StreamConfig config, string streamName, string subject) =>
+        GetSubjects(config, streamName).Any(filter => NatsSubjectFilter.Covers(filter, subject));
+
+    private static string FormatSubjects(StreamConfig config, string streamName) =>
+        string.Join(", ", GetSubjects(config, streamName).Select(subject => $"'{subject}'"));
+
+    /// <summary>
+    /// Gets the subjects of a stream. A stream without subjects captures its own name, like the NATS server does.
+    /// </summary>
+    private static IReadOnlyCollection<string> GetSubjects(StreamConfig config, string streamName) =>
+        config.Subjects is { Count: > 0 } subjects ? [.. subjects] : [streamName];
+
+    private (string StreamName, string Subject)[] GetExpectedStreams() =>
+    [
+        (_options.StreamName, $"{_options.SubjectPrefix}.{NatsConsumerFilter.FullWildcard}"),
+        (_options.DeadLetterStreamName, $"{_options.DeadLetterSubjectPrefix}.{NatsConsumerFilter.FullWildcard}"),
+    ];
+
+    private async Task<string?> EnsureStreamAsync(string streamName, string subject, CancellationToken cancellationToken)
+    {
+        var config = await GetStreamConfigAsync(streamName, cancellationToken);
+        if (config is null)
+        {
+            return $"doesn't exist. Create it with the subject '{subject}', or set "
+                + $"{nameof(NatsStreamOptions.ProvisionStreams)} to let the provider create it.";
+        }
+
+        if (!Captures(config, streamName, subject))
+        {
+            return $"doesn't capture the subject '{subject}' (its subjects: {FormatSubjects(config, streamName)}). "
+                + $"Add the subject to the stream, or set {nameof(NatsStreamOptions.ProvisionStreams)} to let the "
+                + "provider add it.";
+        }
+
+        _logger.StreamVerified(_providerName, streamName, subject);
+        return null;
+    }
+
+    private async Task<StreamConfig?> GetStreamConfigAsync(string streamName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _client.GetStreamConfigAsync(streamName, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            throw new OrleansConfigurationException(
+                FormatFailure(streamName, $"can't be checked: {exception.Message}"),
+                exception);
+        }
+    }
+
+    private string FormatFailure(string streamName, string failure) =>
+        $"NATS stream provider '{_providerName}': stream '{streamName}' {failure}";
+}

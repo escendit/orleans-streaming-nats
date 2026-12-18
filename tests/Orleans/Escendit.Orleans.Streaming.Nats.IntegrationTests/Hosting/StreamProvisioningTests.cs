@@ -4,9 +4,10 @@
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.Hosting;
 
 using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
+using global::Orleans.Runtime;
 using global::Orleans.TestingHost;
+using NATS.Client.JetStream;
 using Xunit;
-using Xunit.Sdk;
 
 /// <summary>
 /// Tests of how a silo treats the JetStream streams at startup.
@@ -27,21 +28,69 @@ public sealed class StreamProvisioningTests
     }
 
     /// <summary>
-    /// With <c>ProvisionStreams</c> off, a silo whose stream doesn't exist should not start, and the failure should
-    /// name the stream and the provider (see <see cref="Configuration.NatsStreamOptions.ProvisionStreams"/>). The
-    /// provider doesn't verify its streams at startup yet, so today that expectation fails: the silo starts.
+    /// With <c>ProvisionStreams</c> off, a silo whose event stream doesn't exist doesn't start, and the failure names
+    /// the stream and the provider (see <see cref="Configuration.NatsStreamOptions.ProvisionStreams"/>).
     /// </summary>
-    /// <remarks>
-    /// TODO(#23): when the provider verifies its streams at startup, this test fails because the expectation holds.
-    /// Then remove the <see cref="ThrowsAnyException"/> wrapper, call <see cref="AssertSiloDoesNotStartAsync"/>
-    /// directly, and rename the test to <c>SiloDoesNotStartWhenStreamIsMissingAndProvisioningIsOff</c>.
-    /// </remarks>
     /// <returns>A task that completes when the test is done.</returns>
     [Fact(Timeout = Timeout)]
-    public async Task SiloStillStartsWhenStreamIsMissingAndProvisioningIsOff()
+    public async Task SiloDoesNotStartWhenStreamIsMissingAndProvisioningIsOff()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var names = NatsTestNames.ForCurrentTest();
+        await CreateStreamAsync(names.DeadLetterStream, names.DeadLetterSubjectPrefix, cancellationToken);
+
+        await AssertSiloDoesNotStartAsync(names, names.Stream, $"{names.SubjectPrefix}.>", cancellationToken);
+    }
+
+    /// <summary>
+    /// With <c>ProvisionStreams</c> off, a silo whose dead-letter stream doesn't exist doesn't start, and the failure
+    /// names the dead-letter stream and the provider.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task SiloDoesNotStartWhenDeadLetterStreamIsMissingAndProvisioningIsOff()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+        await CreateStreamAsync(names.Stream, names.SubjectPrefix, cancellationToken);
+
+        await AssertSiloDoesNotStartAsync(
+            names,
+            names.DeadLetterStream,
+            $"{names.DeadLetterSubjectPrefix}.>",
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// With <c>ProvisionStreams</c> off, a silo whose event stream exists but doesn't capture the provider's subjects
+    /// doesn't start, and the failure names the stream and the subject.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task SiloDoesNotStartWhenStreamDoesNotCaptureItsSubjectsAndProvisioningIsOff()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+        await CreateStreamAsync(names.Stream, $"{names.SubjectPrefix}.0", cancellationToken);
+        await CreateStreamAsync(names.DeadLetterStream, names.DeadLetterSubjectPrefix, cancellationToken);
+
+        await AssertSiloDoesNotStartAsync(names, names.Stream, $"{names.SubjectPrefix}.>", cancellationToken);
+    }
+
+    /// <summary>
+    /// Asserts that a cluster with provisioning off doesn't start, and that the failure names the provider, the
+    /// stream, and the subject.
+    /// </summary>
+    /// <remarks>
+    /// The provisioner throws an <see cref="OrleansConfigurationException"/>. Orleans may wrap it, so it's looked for
+    /// anywhere in the chain.
+    /// </remarks>
+    private async Task AssertSiloDoesNotStartAsync(
+        NatsTestNames names,
+        string streamName,
+        string subject,
+        CancellationToken cancellationToken)
+    {
         var builder = NatsTestCluster.CreateBuilder(
             _nats,
             names,
@@ -50,32 +99,17 @@ public sealed class StreamProvisioningTests
         builder.Options.InitializeClientOnDeploy = false;
         await using var cluster = builder.Build();
 
-        var failure = await Assert.ThrowsAsync<ThrowsAnyException>(
-            () => AssertSiloDoesNotStartAsync(cluster, names, cancellationToken));
-
-        Assert.Contains("No exception was thrown", failure.Message, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// Asserts that a cluster doesn't start, and that the failure names the test's stream and provider.
-    /// </summary>
-    private static async Task AssertSiloDoesNotStartAsync(
-        InProcessTestCluster cluster,
-        NatsTestNames names,
-        CancellationToken cancellationToken)
-    {
         var exception = await Assert.ThrowsAnyAsync<Exception>(() => cluster.DeployAsync(cancellationToken));
 
-        var messages = string.Join(Environment.NewLine, Messages(exception));
-        Assert.Contains(names.Stream, messages, StringComparison.Ordinal);
-        Assert.Contains(names.Provider, messages, StringComparison.Ordinal);
+        var failure = Exceptions.Find<OrleansConfigurationException>(exception);
+        Assert.NotNull(failure);
+        Assert.Contains($"NATS stream provider '{names.Provider}': stream '{streamName}'", failure.Message, StringComparison.Ordinal);
+        Assert.Contains($"'{subject}'", failure.Message, StringComparison.Ordinal);
     }
 
-    private static IEnumerable<string> Messages(Exception? exception) =>
-        exception switch
-        {
-            null => [],
-            AggregateException aggregate => [aggregate.Message, .. aggregate.InnerExceptions.SelectMany(Messages)],
-            _ => [exception.Message, .. Messages(exception.InnerException)],
-        };
+    private async Task CreateStreamAsync(string streamName, string subjectPrefix, CancellationToken cancellationToken)
+    {
+        await using var connection = _nats.Connect();
+        await NatsTestStream.CreateAsync(new NatsJSContext(connection), streamName, subjectPrefix, cancellationToken);
+    }
 }

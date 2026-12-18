@@ -26,4 +26,17 @@ internal static partial class Log
         Level = LogLevel.Warning,
         Message = "NATS stream provider '{ProviderName}' has an empty ConsumerPrefix: services that use the same consumer names on stream '{StreamName}' split its events between them instead of each getting all of them. Set a ConsumerPrefix per service.")]
     public static partial void EmptyConsumerPrefix(this ILogger logger, string providerName, string streamName);
+
+    /// <summary>
+    /// Logs a stream that exists and captures the subject the provider needs.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="streamName">The JetStream stream name.</param>
+    /// <param name="subject">The subject the stream captures.</param>
+    [LoggerMessage(
+        EventId = 22,
+        Level = LogLevel.Information,
+        Message = "NATS stream provider '{ProviderName}': stream '{StreamName}' captures '{Subject}'.")]
+    public static partial void StreamVerified(this ILogger logger, string providerName, string streamName, string subject);
 }
