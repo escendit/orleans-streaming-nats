@@ -133,7 +133,6 @@ internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
     }
 
     /// <inheritdoc />
-    [Obsolete("Use the overload which accepts a CancellationToken.")]
     public Task<IQueueAdapter> CreateAdapter() => CreateAdapter(CancellationToken.None);
 
     /// <inheritdoc />
