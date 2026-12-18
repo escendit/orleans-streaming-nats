@@ -465,8 +465,9 @@ jobs:
   `nuget.config`, `global.json`, `.editorconfig`, `.globalconfig`). Other events always run the checks.
 - **Vendored agent skills**: when something relevant changed, runs the sync script's tests,
   `scripts/sync-agent-skills.sh --check`, the overlay checker's tests, `scripts/check-skill-overlays.sh`, and
-  `scripts/tests/find-untested-sources.test.sh`. Otherwise it reports success without checking. Like the conventional
-  commit checks, it has no `paths` filter.
+  `scripts/tests/find-untested-sources.test.sh`. Otherwise it reports success without checking. If **Detect changes**
+  doesn't succeed, it fails instead of being skipped, because GitHub counts a skipped required check as passed. Like
+  the conventional commit checks, it has no `paths` filter.
 
 Which of these checks block a merge is listed in [Gate status](#gate-status).
 

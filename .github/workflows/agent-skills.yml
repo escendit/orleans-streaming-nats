@@ -9,6 +9,11 @@ name: Agent skills
 # No `paths` filter on purpose: a required check that is skipped by a path
 # filter stays pending forever. The job always runs and reports success, and
 # only does the real work when a relevant file changed.
+#
+# The `Vendored agent skills` job runs even when `Detect changes` fails, and
+# fails itself in that case: GitHub reports a skipped job as successful, so a
+# required check that is skipped after a failed dependency would pass without
+# checking anything.
 on:
   pull_request:
   merge_group:
@@ -72,9 +77,18 @@ jobs:
   agent-skills:
     name: Vendored agent skills
     needs: changes
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Fail if change detection didn't succeed
+        if: needs.changes.result != 'success'
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+        run: |
+          echo "::error::Detect changes finished with '$CHANGES_RESULT', so the skill checks can't be skipped safely."
+          exit 1
+
       - name: Checkout
         if: needs.changes.outputs.skills == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
