@@ -1,0 +1,361 @@
+﻿// Licensed to the Escendit GmbH under one or more agreements.
+// The Escendit GmbH licenses this file to you under the Apache License 2.0.
+
+namespace Escendit.Orleans.Streaming.Nats.Provider;
+
+using CloudNative.CloudEvents;
+using Escendit.Orleans.Streaming.Nats.CloudEvents;
+using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Conventions;
+using Escendit.Orleans.Streaming.Nats.Mapping;
+using global::Orleans.Runtime;
+using global::Orleans.Streams;
+using Microsoft.Extensions.Logging;
+using NATS.Client.Core;
+using NATS.Client.JetStream.Models;
+
+/// <summary>
+/// The receiver of one queue: the durable JetStream pull consumer of one partition.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <see cref="Initialize(TimeSpan, CancellationToken)"/> creates or updates the durable consumer
+/// (<see cref="NatsConsumerConfigFactory"/>) and binds to it. Each <see cref="GetQueueMessagesAsync(int,
+/// CancellationToken)"/> first sends in-progress acks (<c>+WPI</c>) for the pending messages that have reached half
+/// their ack wait, and then fetches the available messages without waiting, at most
+/// <see cref="NatsStreamOptions.FetchBatchSize"/>. Every message is decoded (<see cref="NatsCloudEventFormatter"/>),
+/// mapped to its stream (<see cref="ICloudEventStreamIdMapper"/>), and given a watermark
+/// <see cref="NatsStreamSequenceToken"/>.
+/// </para>
+/// <para>
+/// A message that can't be decoded or mapped is logged, without its data or subject, and left unacked: JetStream
+/// delivers it again until <see cref="NatsStreamOptions.MaxDeliver"/>. The dead-letter path will take it over.
+/// </para>
+/// <para>
+/// A message is acked when Orleans reports it delivered (<see cref="MessagesDeliveredAsync(IList{IBatchContainer},
+/// CancellationToken)"/>), which happens when the queue cache purges it, not when a consumer has handled it. A failed
+/// ack or in-progress ack is logged; the message is delivered again after its ack wait.
+/// </para>
+/// <para>
+/// <see cref="Shutdown(TimeSpan, CancellationToken)"/> cancels a fetch in flight, stops fetching, and forgets the
+/// pending messages without acking them, so JetStream delivers them again after their ack wait. The durable consumer
+/// stays.
+/// </para>
+/// <para>
+/// The pulling agent of the queue calls the receiver one call at a time on the Orleans scheduler, so it isn't
+/// thread-safe. Only <see cref="Shutdown(TimeSpan, CancellationToken)"/> may run while a fetch is awaited.
+/// </para>
+/// </remarks>
+internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, IDisposable
+{
+    private readonly string _providerName;
+    private readonly string _streamName;
+    private readonly ConsumerConfig _consumerConfig;
+    private readonly int _fetchBatchSize;
+    private readonly TimeSpan _ackWait;
+    private readonly TimeSpan[] _backOff;
+    private readonly INatsJetStreamConsumerClient _consumerClient;
+    private readonly ICloudEventStreamIdMapper _streamIdMapper;
+    private readonly NatsCloudEventFormatter _formatter;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger<NatsQueueAdapterReceiver> _logger;
+    private readonly Dictionary<ulong, PendingMessage> _pending = [];
+    private readonly CancellationTokenSource _shutdown = new();
+
+    private INatsPartitionConsumer? _consumer;
+    private ulong _watermark;
+    private int _redeliveryIndex;
+    private bool _stopped;
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="NatsQueueAdapterReceiver"/> class.
+    /// </summary>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="partition">The partition of the queue. Must not be negative.</param>
+    /// <param name="options">The provider options, already validated.</param>
+    /// <param name="consumerClient">Creates and binds the durable consumer.</param>
+    /// <param name="streamIdMapper">The mapper from CloudEvents to streams.</param>
+    /// <param name="formatter">The CloudEvent formatter.</param>
+    /// <param name="timeProvider">The clock of the in-progress acks.</param>
+    /// <param name="logger">The logger.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="providerName"/> is empty.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="partition"/> is negative.</exception>
+    public NatsQueueAdapterReceiver(
+        string providerName,
+        int partition,
+        NatsStreamOptions options,
+        INatsJetStreamConsumerClient consumerClient,
+        ICloudEventStreamIdMapper streamIdMapper,
+        NatsCloudEventFormatter formatter,
+        TimeProvider timeProvider,
+        ILogger<NatsQueueAdapterReceiver> logger)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(providerName);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(consumerClient);
+        ArgumentNullException.ThrowIfNull(streamIdMapper);
+        ArgumentNullException.ThrowIfNull(formatter);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        _providerName = providerName;
+        _streamName = options.StreamName;
+        _consumerConfig = NatsConsumerConfigFactory.Create(options, partition);
+        _fetchBatchSize = options.FetchBatchSize;
+        _ackWait = options.AckWait;
+        _backOff = [.. options.BackOff];
+        _consumerClient = consumerClient;
+        _streamIdMapper = streamIdMapper;
+        _formatter = formatter;
+        _timeProvider = timeProvider;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Gets the name of the durable consumer.
+    /// </summary>
+    /// <value>The consumer name.</value>
+    public string ConsumerName => _consumerConfig.Name!;
+
+    /// <inheritdoc />
+    public Task Initialize(TimeSpan timeout) => Initialize(timeout, CancellationToken.None);
+
+    /// <inheritdoc />
+    /// <exception cref="OperationCanceledException">The timeout elapsed, or the receiver was shut down.</exception>
+    public async Task Initialize(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using var timeoutSource = new CancellationTokenSource(timeout, _timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            timeoutSource.Token,
+            _shutdown.Token);
+
+        var consumer = await _consumerClient.CreateOrUpdateConsumerAsync(_streamName, _consumerConfig, linked.Token);
+
+        _consumer = consumer;
+        _watermark = consumer.LastDeliveredStreamSequence;
+        _redeliveryIndex = 0;
+    }
+
+    /// <inheritdoc />
+    public Task<IList<IBatchContainer>> GetQueueMessagesAsync(int maxCount) =>
+        GetQueueMessagesAsync(maxCount, CancellationToken.None);
+
+    /// <inheritdoc />
+    public async Task<IList<IBatchContainer>> GetQueueMessagesAsync(int maxCount, CancellationToken cancellationToken)
+    {
+        if (_stopped || _consumer is not { } consumer)
+        {
+            return [];
+        }
+
+        await SendInProgressAcksAsync(cancellationToken);
+
+        var batchSize = maxCount < 0 ? _fetchBatchSize : Math.Min(maxCount, _fetchBatchSize);
+        if (batchSize == 0 || _stopped)
+        {
+            return [];
+        }
+
+        IReadOnlyList<NatsReceivedMessage> messages;
+        using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token))
+        {
+            try
+            {
+                messages = await consumer.FetchNoWaitAsync(batchSize, linked.Token);
+            }
+            catch (OperationCanceledException) when (_stopped)
+            {
+                return [];
+            }
+        }
+
+        if (_stopped)
+        {
+            return [];
+        }
+
+        var containers = new List<IBatchContainer>(messages.Count);
+        foreach (var message in messages)
+        {
+            if (ToContainer(message) is { } container)
+            {
+                containers.Add(container);
+            }
+        }
+
+        return containers;
+    }
+
+    /// <inheritdoc />
+    public Task MessagesDeliveredAsync(IList<IBatchContainer> messages) =>
+        MessagesDeliveredAsync(messages, CancellationToken.None);
+
+    /// <inheritdoc />
+    public async Task MessagesDeliveredAsync(IList<IBatchContainer> messages, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(messages);
+
+        foreach (var message in messages)
+        {
+            if (message is not NatsBatchContainer container
+                || !_pending.TryGetValue(container.SequenceToken.StreamSequence, out var pending)
+                || !pending.Token.Equals(container.SequenceToken))
+            {
+                // Not ours, already acked, or an earlier delivery of a message that was delivered again since.
+                continue;
+            }
+
+            _pending.Remove(container.SequenceToken.StreamSequence);
+            try
+            {
+                await pending.Acknowledger.AckAsync(cancellationToken);
+            }
+            catch (NatsException exception)
+            {
+                LogAckFailed(exception, _providerName, ConsumerName, container.SequenceToken.StreamSequence);
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public Task Shutdown(TimeSpan timeout) => Shutdown(timeout, CancellationToken.None);
+
+    /// <inheritdoc />
+    public async Task Shutdown(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (_stopped)
+        {
+            return;
+        }
+
+        _stopped = true;
+        _pending.Clear();
+        _consumer = null;
+        await _shutdown.CancelAsync();
+        Dispose();
+    }
+
+    /// <summary>
+    /// Releases the cancellation source of the receiver. <see cref="Shutdown(TimeSpan, CancellationToken)"/> calls
+    /// it; the receiver can't be initialized again afterwards.
+    /// </summary>
+    public void Dispose() => _shutdown.Dispose();
+
+    private NatsBatchContainer? ToContainer(NatsReceivedMessage message)
+    {
+        var decoded = _formatter.Decode(message.Headers, message.Data);
+        if (!decoded.IsSuccess)
+        {
+            var failure = decoded.Failure.Value;
+            LeaveUnacked(message);
+            LogUndecodable(_providerName, ConsumerName, message.StreamSequence, failure.Kind, failure.Name);
+            return null;
+        }
+
+        var cloudEvent = decoded.CloudEvent;
+        StreamId streamId;
+        try
+        {
+            streamId = _streamIdMapper.GetStreamId(cloudEvent);
+        }
+        catch (ArgumentException)
+        {
+            LeaveUnacked(message);
+            LogUnmappable(_providerName, ConsumerName, message.StreamSequence, cloudEvent.Id);
+            return null;
+        }
+
+        var token = NextToken(message.StreamSequence);
+        _pending[message.StreamSequence] = new(token, message.Acknowledger, message.NumDelivered, _timeProvider.GetUtcNow());
+        return new NatsBatchContainer(streamId, token, cloudEvent);
+    }
+
+    /// <summary>
+    /// Gives a fetched message its token: a message in order raises the watermark, and a redelivery of an older
+    /// message gets the next redelivery index under it.
+    /// </summary>
+    private NatsStreamSequenceToken NextToken(ulong streamSequence)
+    {
+        if (streamSequence > _watermark)
+        {
+            _watermark = streamSequence;
+            _redeliveryIndex = 0;
+        }
+        else
+        {
+            _redeliveryIndex++;
+        }
+
+        return new(streamSequence, _watermark, _redeliveryIndex);
+    }
+
+    /// <summary>
+    /// Leaves a message the receiver can't deliver unacked, so JetStream delivers it again.
+    /// </summary>
+    /// <remarks>
+    /// The dead-letter path (escendit/orleans-streaming-nats#22) takes over here.
+    /// </remarks>
+    private void LeaveUnacked(NatsReceivedMessage message) =>
+        _pending.Remove(message.StreamSequence);
+
+    private async Task SendInProgressAcksAsync(CancellationToken cancellationToken)
+    {
+        var now = _timeProvider.GetUtcNow();
+        foreach (var (streamSequence, pending) in _pending.ToArray())
+        {
+            if (now - pending.LastActivity < GetAckWait(pending.NumDelivered) / 2)
+            {
+                continue;
+            }
+
+            try
+            {
+                await pending.Acknowledger.InProgressAsync(cancellationToken);
+            }
+            catch (NatsException exception)
+            {
+                LogInProgressFailed(exception, _providerName, ConsumerName, streamSequence);
+            }
+
+            if (_stopped)
+            {
+                return;
+            }
+
+            if (_pending.TryGetValue(streamSequence, out var current) && ReferenceEquals(current, pending))
+            {
+                _pending[streamSequence] = pending with { LastActivity = now };
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets the ack wait the server applies to a delivery: the back-off entry of the delivery, the last entry after
+    /// the back-off, or <see cref="NatsStreamOptions.AckWait"/> without a back-off.
+    /// </summary>
+    private TimeSpan GetAckWait(ulong numDelivered)
+    {
+        if (_backOff.Length == 0)
+        {
+            return _ackWait;
+        }
+
+        var index = numDelivered == 0 ? 0 : (int)Math.Min(numDelivered - 1, (ulong)(_backOff.Length - 1));
+        return _backOff[index];
+    }
+
+    /// <summary>
+    /// A message the receiver handed to Orleans and hasn't acked yet.
+    /// </summary>
+    /// <param name="Token">The token of the delivery's container.</param>
+    /// <param name="Acknowledger">Acknowledges the delivery.</param>
+    /// <param name="NumDelivered">The delivery count.</param>
+    /// <param name="LastActivity">When the message was fetched, or last sent an in-progress ack.</param>
+    private sealed record PendingMessage(
+        NatsStreamSequenceToken Token,
+        INatsMessageAcknowledger Acknowledger,
+        ulong NumDelivered,
+        DateTimeOffset LastActivity);
+}
