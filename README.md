@@ -1,6 +1,39 @@
 # orleans-streaming-nats
 Orleans NATS Streaming
 
+## Streams and consumers
+
+The provider uses two JetStream streams:
+
+| Stream | Option (default) | Captures |
+| --- | --- | --- |
+| Events | `StreamName` (`EVENTS`) | `{SubjectPrefix}.>` (`events.>`) |
+| Dead letters | `DeadLetterStreamName` (`EVENTS_DLQ`) | `{DeadLetterSubjectPrefix}.>` (`dlq.events.>`) |
+
+When a silo starts, before its stream provider initializes, it checks both streams. If a check fails, the silo doesn't
+start, and an `OrleansConfigurationException` names the provider, the stream, and the subject, for every broken stream
+at once.
+
+- **`ProvisionStreams = false`** (the default, for streams managed outside the application): the provider only
+  verifies. Each stream must exist, and one of its subjects must cover the expected subject: `events.>`, `*.>`, and
+  `>` all capture `events.>`, but `events.*` doesn't. The provider never creates or changes a stream. The connection
+  needs permission to read stream info (`$JS.API.STREAM.INFO.<stream>`).
+- **`ProvisionStreams = true`**: the provider creates a missing stream with its subject, file storage, limits
+  retention, and `DuplicateWindow`. It merges an existing stream instead of replacing it: the settings and subjects an
+  operator chose (replicas, max age, limits, other subjects) are kept, the subject is added if no subject of the stream
+  covers it, and the duplicate window is set. When a stream can't be merged, it's verified instead: a stream that
+  captures the subject is used as it is, with a warning, and any other stream stops the start. That's the case when
+  its storage or retention differs (NATS can't change those on an existing stream), or when the connection may not
+  create or update it. Several silos or providers can provision the same stream at once: a stream another one created
+  first is merged, and a subject another one's update dropped is added again. The connection also needs
+  `$JS.API.STREAM.CREATE.<stream>` and `$JS.API.STREAM.UPDATE.<stream>` for the provider to create and merge streams.
+
+Only silos check the streams. Clients only publish, and don't need these permissions.
+
+The durable consumers, one per partition (named `{ConsumerPrefix}-{partition}`), are always created or updated by the
+provider, whichever way the streams are managed. Each partition's receiver creates or updates its consumer when it
+starts, so a restarted silo binds the same consumers and resumes where they left off.
+
 ## Retries and dead letters
 
 Nothing is dropped silently. Every message is retried with back-off, and parked in the dead-letter stream when it

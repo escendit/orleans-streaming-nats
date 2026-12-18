@@ -32,6 +32,12 @@ using NATS.Client.Core;
 /// The options are validated when the host starts: invalid options, or a missing connection, stop the start with an
 /// <see cref="Microsoft.Extensions.Options.OptionsValidationException"/> that names the provider.
 /// </para>
+/// <para>
+/// When the silo starts, before the stream provider initializes, the provider verifies its event and dead-letter
+/// streams, or creates or updates them when <see cref="NatsStreamOptions.ProvisionStreams"/> is set. A stream that is
+/// missing or doesn't capture the provider's subjects stops the start with an
+/// <see cref="Orleans.Runtime.OrleansConfigurationException"/> that names the provider, the stream, and the subject.
+/// </para>
 /// </remarks>
 public static class NatsSiloBuilderExtensions
 {

@@ -14,8 +14,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 /// <summary>
 /// Configures a NATS JetStream stream provider on a silo: registers the queue adapter factory, the validated options,
-/// the provider's lifetime, the validation of the queue cache options, and the check that no two providers share
-/// durable consumers (<see cref="NatsConsumerConflictValidator"/>).
+/// the provider's lifetime, the validation of the queue cache options, the check that no two providers share
+/// durable consumers (<see cref="NatsConsumerConflictValidator"/>), and the verification or provisioning of the
+/// provider's streams at startup (<see cref="NatsStreamProvisioningParticipant"/>).
 /// </summary>
 internal sealed class SiloNatsStreamConfigurator : SiloPersistentStreamConfigurator, ISiloNatsStreamConfigurator
 {
@@ -32,6 +33,8 @@ internal sealed class SiloNatsStreamConfigurator : SiloPersistentStreamConfigura
             NatsStreamProviderServices.Add(services, name);
             services.AddSingleton<ILifecycleParticipant<ISiloLifecycle>>(
                 provider => provider.GetRequiredKeyedService<NatsStreamProviderLifetime>(name));
+            services.AddSingleton<ILifecycleParticipant<ISiloLifecycle>>(
+                provider => NatsStreamProvisioningParticipant.Create(provider, name));
             services.AddSingleton(provider => SimpleQueueCacheOptionsValidator.Create(provider, name));
             services.AddSingleton(new NatsStreamProviderRegistration(name));
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigurationValidator, NatsConsumerConflictValidator>());

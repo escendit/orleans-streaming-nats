@@ -248,7 +248,9 @@ public sealed class NatsStreamOptions
     /// Gets or sets the window in which the server drops a message with an already seen message ID.
     /// </summary>
     /// <value>
-    /// Defaults to <c>2</c> minutes. Must be greater than <see cref="TimeSpan.Zero"/>.
+    /// Defaults to <c>2</c> minutes. Must be greater than <see cref="TimeSpan.Zero"/>. It's a setting of the streams,
+    /// so it's applied only when <see cref="ProvisionStreams"/> is <see langword="true"/>; otherwise the streams keep
+    /// their own.
     /// </value>
     public TimeSpan DuplicateWindow { get; set; } = DefaultDuplicateWindow;
 
@@ -260,6 +262,27 @@ public sealed class NatsStreamOptions
     /// streams are managed outside the application. The provider then only verifies at startup that both streams
     /// exist and capture the expected subjects, and fails startup otherwise.
     /// </value>
+    /// <remarks>
+    /// <para>
+    /// The streams are <see cref="StreamName"/>, which must capture <c>{SubjectPrefix}.&gt;</c>, and
+    /// <see cref="DeadLetterStreamName"/>, which must capture <c>{DeadLetterSubjectPrefix}.&gt;</c>. A stream captures
+    /// a subject when one of its subjects covers it: <c>events.&gt;</c>, <c>*.&gt;</c>, and <c>&gt;</c> all capture
+    /// <c>events.&gt;</c>.
+    /// </para>
+    /// <para>
+    /// When <see langword="true"/>, a missing stream is created with its subject, file storage, limits retention, and
+    /// <see cref="DuplicateWindow"/>. An existing stream is merged: its other settings and subjects are kept, the
+    /// subject is added if the stream doesn't capture it, and <see cref="DuplicateWindow"/> is set. A stream that
+    /// can't be merged, because it isn't on file storage or doesn't have limits retention (NATS can't change those), or
+    /// because the connection may not update it, is used as it is if it captures the subject, and fails startup
+    /// otherwise.
+    /// </para>
+    /// <para>
+    /// Only silos verify or provision, before the stream provider initializes. A failure stops the silo with an
+    /// <see cref="global::Orleans.Runtime.OrleansConfigurationException"/> that names the provider, the stream, and the
+    /// subject. The durable consumers are always created or updated by the provider, whatever this value.
+    /// </para>
+    /// </remarks>
     public bool ProvisionStreams { get; set; }
 
     /// <summary>

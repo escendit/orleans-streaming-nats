@@ -180,6 +180,24 @@ public sealed class NatsClientBuilderExtensionsTests
     }
 
     /// <summary>
+    /// A client doesn't verify or provision streams: it publishes, and doesn't need the permission to manage them.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task StreamProvisioningIsNotRegisteredOnTheClient()
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName, options => options.ProvisionStreams = true);
+
+        await using var services = builder.Services.BuildServiceProvider();
+
+        Assert.DoesNotContain(
+            GetParticipantsOfThisLibrary<IClusterClientLifecycle>(builder, services),
+            participant => participant is NatsStreamProvisioningParticipant);
+        Assert.DoesNotContain(builder.Services, descriptor => descriptor.ServiceType == typeof(ILifecycleParticipant<ISiloLifecycle>));
+    }
+
+    /// <summary>
     /// The configure delegate gets the provider's configurator.
     /// </summary>
     [Fact]

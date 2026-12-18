@@ -8,7 +8,7 @@ using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
 using Xunit;
 
 /// <summary>
-/// The names one test uses: its provider, its JetStream stream, and its subject prefix. They're derived from the
+/// The names one test uses: its provider, its JetStream streams, and their subject prefixes. They're derived from the
 /// test's unique ID, so they're deterministic and differ between tests, which lets tests share one NATS server and
 /// run in parallel.
 /// </summary>
@@ -19,6 +19,8 @@ internal sealed class NatsTestNames
         Provider = $"nats-{id}";
         Stream = $"T{id.ToUpperInvariant()}";
         SubjectPrefix = $"t{id}";
+        DeadLetterStream = $"{Stream}_DLQ";
+        DeadLetterSubjectPrefix = $"dlq.{SubjectPrefix}";
     }
 
     /// <summary>
@@ -38,6 +40,18 @@ internal sealed class NatsTestNames
     /// </summary>
     /// <value>The subject prefix, for example <c>t1a2b3c4d</c>.</value>
     public string SubjectPrefix { get; }
+
+    /// <summary>
+    /// Gets the name of the dead-letter JetStream stream.
+    /// </summary>
+    /// <value>The stream name, for example <c>T1A2B3C4D_DLQ</c>.</value>
+    public string DeadLetterStream { get; }
+
+    /// <summary>
+    /// Gets the dead-letter subject prefix. The dead-letter stream captures <c>{DeadLetterSubjectPrefix}.&gt;</c>.
+    /// </summary>
+    /// <value>The subject prefix, for example <c>dlq.t1a2b3c4d</c>.</value>
+    public string DeadLetterSubjectPrefix { get; }
 
     /// <summary>
     /// Creates the names of the current test.
