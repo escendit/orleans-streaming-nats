@@ -1,0 +1,50 @@
+name: AsyncAPI
+
+# Validates the AsyncAPI document (asyncapi/asyncapi.yaml) against the AsyncAPI 3
+# specification and the CLI's built-in governance rules, and fails on warnings
+# too (AGENTS.md -> CI).
+#
+# The CLI runs from its container image, pinned by tag and digest, with no
+# network. The official asyncapi/github-action-for-cli isn't used: it's
+# archived, and it installs whatever CLI version is latest when it runs.
+# CI=true is passed into the container so the CLI doesn't try to send usage
+# metrics.
+#
+# No `paths` filter on purpose: a required check that is skipped by a path
+# filter stays pending forever. The validation takes seconds, so it always runs.
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # @asyncapi/cli 6.3.0 (Apache-2.0), multi-arch index digest.
+  ASYNCAPI_CLI_IMAGE: docker.io/asyncapi/cli:6.3.0@sha256:c77f5fa85318eca31f6a51eba3aea62bb67aa59d671bb8ad64497844ab86a7dd
+
+jobs:
+  validate:
+    name: Validate AsyncAPI document
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate asyncapi/asyncapi.yaml
+        run: >-
+          docker run --rm --network none
+          --env CI=true
+          --volume "$GITHUB_WORKSPACE/asyncapi:/spec:ro"
+          "$ASYNCAPI_CLI_IMAGE"
+          validate /spec/asyncapi.yaml --fail-severity=warn

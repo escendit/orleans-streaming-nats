@@ -18,6 +18,7 @@ source files and dependencies must be compatible with it.
 | `src/Orleans/Escendit.Orleans.Streaming.Nats` | The library (NuGet package). |
 | `tests/Orleans/Escendit.Orleans.Streaming.Nats.Tests` | Unit tests (xUnit v3, Microsoft.Testing.Platform). |
 | `tests/Orleans/Escendit.Orleans.Streaming.Nats.IntegrationTests` | Integration tests (xUnit v3, Orleans TestingHost). |
+| `asyncapi/` | The AsyncAPI 3 document of the wire contract: subjects, headers, and partitioning (see [CI](#ci)). |
 | `.agents/` | Vendored agent skills, agents, and plugins, and our overlays (see [Vendored agent skills](#vendored-agent-skills)). |
 | `.claude/agents/` | Claude Code subagents: hand-written ones, and copies generated from vendored plugins. |
 
@@ -90,6 +91,17 @@ dotnet test --project tests/Orleans/<Project>.Tests --no-restore \
 ```
 
 The commit message checker (see [Commit messages](#commit-messages)) needs only `bash`; its commands are listed there.
+
+The AsyncAPI document is validated with the pinned `asyncapi/cli` image, the same way as in CI (Docker or Podman, no
+network; the image is the `ASYNCAPI_CLI_IMAGE` in `.github/workflows/asyncapi.yml`):
+
+```sh
+docker run --rm --network none --env CI=true --volume "$PWD/asyncapi:/spec:ro" \
+  docker.io/asyncapi/cli:6.3.0@sha256:c77f5fa85318eca31f6a51eba3aea62bb67aa59d671bb8ad64497844ab86a7dd \
+  validate /spec/asyncapi.yaml --fail-severity=warn
+```
+
+With Podman on SELinux, mount the volume with `:ro,Z`.
 
 Vendored agent skills (see [Vendored agent skills](#vendored-agent-skills)). These need `bash`, `curl`, `tar`, `jq`,
 and `git`, plus network access to GitHub:
@@ -464,8 +476,9 @@ scanning, and the job fails if any alert is high or critical (security severity 
   outside the allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC.
   - The allow-list applies to **code**: the library, the tests, and every package they reference or ship.
   - **Tools** are exempt when we run them unaltered in CI or the build, and they aren't referenced by or shipped with
-    the software: GitHub Actions and the .NET tools in `.config/dotnet-tools.json`. They may use another open-source
-    licence, such as LGPL-3.0. We don't modify or redistribute them, so the licence puts no obligations on our code.
+    the software: GitHub Actions, the .NET tools in `.config/dotnet-tools.json`, and the container images that CI
+    runs, such as `asyncapi/cli` (Apache-2.0). They may use another open-source licence, such as LGPL-3.0. We don't
+    modify or redistribute them, so the licence puts no obligations on our code.
   - An exempt action gets its own `allow-dependencies-licenses` entry (a purl without a version) with a comment in
     `dependency-review.yml`. Never widen `allow-licenses` for a tool. Today's exemptions:
     `SonarSource/sonarqube-auth-action` (LGPL-3.0). `dotnet-sonarscanner` (LGPL-3.0) is a .NET tool, which the
@@ -494,6 +507,14 @@ jobs:
   `scripts/tests/find-untested-sources.test.sh`. Otherwise it reports success without checking. If **Detect changes**
   doesn't succeed, it fails instead of being skipped, because GitHub counts a skipped required check as passed. Like
   the conventional commit checks, it has no `paths` filter.
+
+`.github/workflows/asyncapi.yml` runs on pull requests, in the merge queue, on pushes to `main`, and on manual
+dispatch. Its **Validate AsyncAPI document** job validates `asyncapi/asyncapi.yaml` against the AsyncAPI 3
+specification and the CLI's governance rules, and fails on warnings too (`--fail-severity=warn`). It runs the
+`asyncapi/cli` container image pinned by tag and digest (`ASYNCAPI_CLI_IMAGE`), with no network, and `CI=true` so the
+CLI doesn't send usage metrics. The official `asyncapi/github-action-for-cli` isn't used: it's archived, and installs
+whatever CLI is latest. Like the conventional commit checks, it has no `paths` filter. Update the document in the same
+PR as any change to the conventions it describes.
 
 `.github/workflows/sonar.yml` runs CI-based
 [SonarQube Cloud](https://sonarcloud.io/project/overview?id=escendit_orleans-streaming-nats) analysis (project
@@ -531,6 +552,8 @@ Workflow rules:
 - Pin every action to a full commit SHA and put the version in a comment
   (`uses: actions/checkout@<sha> # v7.0.1`). When you update an action, update the SHA and the comment together.
 - Pin downloaded tools to a version and a SHA-256 checksum (see the Betterleaks install step).
+- Pin container images to a tag and a `sha256` digest (`image:<tag>@sha256:<digest>`, see `asyncapi.yml`). When you
+  update an image, update the tag and the digest together.
 - Pin .NET tools to an exact version in the local tool manifest (`.config/dotnet-tools.json`), and install them with
   `dotnet tool restore`.
 
@@ -560,6 +583,7 @@ The repository is public, so the `main` ruleset can require status checks, signa
 | `Build, test, pack`, `Secret scan` (`ci.yml`) | Runs | They're added to the ruleset's required status checks |
 | `SonarQube Cloud analysis` (`sonar.yml`), and the SonarQube Cloud quality gate on pull requests | Runs | They're added to the ruleset's required status checks |
 | `Submit dependency snapshot`, `Review dependencies` (`dependency-review.yml`) | Runs | `Review dependencies` is added to the ruleset's required status checks |
+| `Validate AsyncAPI document` (`asyncapi.yml`) | Runs | It's added to the ruleset's required status checks |
 | Betterleaks and the commit message checker as local hooks (`.pre-commit-config.yaml`) | Runs | Never: local hooks are opt-in. The CI jobs above are the gate |
 
 - Organization admins can bypass the ruleset. Don't ask for a bypass to get a change through.
