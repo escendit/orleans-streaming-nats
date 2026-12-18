@@ -111,4 +111,63 @@ public static class NatsStreamingTelemetry
     /// </summary>
     /// <value>The activity source.</value>
     internal static ActivitySource ActivitySource { get; } = new(Name, Version);
+
+    /// <summary>
+    /// Starts the producer span of a publish, a child of <see cref="Activity.Current"/>.
+    /// </summary>
+    /// <param name="subject">The NATS subject.</param>
+    /// <param name="messageId">The CloudEvent <c>id</c>.</param>
+    /// <param name="traceParent">The event's own <c>traceparent</c>, or <see langword="null"/>. A valid one is
+    /// linked.</param>
+    /// <param name="traceState">The event's own <c>tracestate</c>, or <see langword="null"/>.</param>
+    /// <returns>The span, or <see langword="null"/> if nothing samples it.</returns>
+    internal static Activity? StartPublish(string subject, string messageId, string? traceParent, string? traceState)
+    {
+        if (!ActivitySource.HasListeners())
+        {
+            return null;
+        }
+
+        ActivityLink[]? links = null;
+        if (traceParent is not null && ActivityContext.TryParse(traceParent, traceState, isRemote: true, out var linked))
+        {
+            links = [new ActivityLink(linked)];
+        }
+
+        return ActivitySource.StartActivity(
+            "publish",
+            ActivityKind.Producer,
+            parentContext: default,
+            tags:
+            [
+                new(MessagingSystem, MessagingSystemNats),
+                new(MessagingOperationType, "send"),
+                new(MessagingOperationName, "publish"),
+                new(MessagingDestinationName, subject),
+                new(MessagingMessageId, messageId),
+            ],
+            links: links);
+    }
+
+    /// <summary>
+    /// Adds the JetStream acknowledgement to a publish span.
+    /// </summary>
+    /// <param name="activity">The span, or <see langword="null"/>.</param>
+    /// <param name="stream">The stream that stored the message.</param>
+    /// <param name="sequence">The stream sequence of the message.</param>
+    internal static void SetStored(Activity? activity, string? stream, ulong sequence) =>
+        activity?
+            .SetTag(MessagingNatsStream, stream)
+            .SetTag(MessagingNatsStreamSequence, unchecked((long)sequence));
+
+    /// <summary>
+    /// Marks a span as failed, with the type of the failure only: no message, and no exception event, because they
+    /// can hold the event <c>id</c>, a server URL, or the server's error.
+    /// </summary>
+    /// <param name="activity">The span, or <see langword="null"/>.</param>
+    /// <param name="errorType">The type of the failure, such as the exception's full type name.</param>
+    internal static void SetError(Activity? activity, string errorType) =>
+        activity?
+            .SetStatus(ActivityStatusCode.Error)
+            .SetTag(ErrorType, errorType);
 }
