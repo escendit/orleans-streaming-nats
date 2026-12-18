@@ -1,16 +1,34 @@
 # AGENTS.md
 
-Guidance for coding agents (and humans) working in this repository. `CLAUDE.md` is a symlink to this file.
+Guidance for coding agents (Claude Code, Codex, Copilot, Cursor, …) and humans working in this repository.
+`CLAUDE.md` is a symlink to this file, so keep all agent guidance here and don't replace the symlink with a regular
+file.
+
+The working principles, test-first workflow, Git & PR workflow, security rules, and agent routing are adapted from
+`escendit/platform` `AGENTS.md` @ `85096da`. When you sync with it again, compare against that commit, and update the
+reference here.
 
 ## Project
 
-`Escendit.Orleans.Streaming.Nats`: an Orleans stream provider for NATS JetStream.
+`Escendit.Orleans.Streaming.Nats`: an Orleans stream provider for NATS JetStream. Apache 2.0 (see `LICENSE`); new
+source files and dependencies must be compatible with it.
 
 | Path | Purpose |
 | --- | --- |
 | `src/Orleans/Escendit.Orleans.Streaming.Nats` | The library (NuGet package). |
 | `tests/Orleans/Escendit.Orleans.Streaming.Nats.Tests` | Unit tests (xUnit v3, Microsoft.Testing.Platform). |
 | `tests/Orleans/Escendit.Orleans.Streaming.Nats.IntegrationTests` | Integration tests (xUnit v3, Orleans TestingHost). |
+
+## Working principles
+
+1. **Understand before changing.** Read the relevant code, its tests, and the issue before you edit. A nested
+   `AGENTS.md` in a subdirectory overrides this one for files under it.
+2. **Keep changes small and focused.** One logical change per commit or PR. Don't reformat or refactor unrelated code.
+3. **Match existing conventions:** naming, file layout, formatting, and patterns already used in the surrounding code
+   (see [Conventions](#conventions)).
+4. **Work test-first and verify your work.** Follow the [test-first workflow](#test-first-workflow), and build and
+   run the relevant tests before you call a task done. If you can't run them, say so explicitly.
+5. **Don't guess.** If a requirement is ambiguous, ask instead of inventing behaviour.
 
 ## Commands
 
@@ -36,6 +54,28 @@ The full local gate is:
 dotnet restore --locked-mode && dotnet build -c Release && dotnet test
 ```
 
+Test commands use native Microsoft.Testing.Platform (MTP) mode, so there's no positional project path and no `--`:
+
+```sh
+dotnet test --project tests/Orleans/Escendit.Orleans.Streaming.Nats.Tests              # unit tests only
+dotnet test --project tests/Orleans/Escendit.Orleans.Streaming.Nats.IntegrationTests   # integration tests (Docker)
+dotnet test --solution Solution.slnx -c Release --list-tests --no-build               # discovery check
+```
+
+The discovery check doesn't build, so run it after `dotnet build -c Release`. On a tree that isn't built, it reports
+"No test projects were found." and exits with 1.
+
+An agent's scoped run in a fix cycle narrows the scope with an xUnit v3 filter and sets the expected test count (see
+[Writing and fixing tests with agents](#writing-and-fixing-tests-with-agents)):
+
+```sh
+dotnet test --project tests/Orleans/<Project>.Tests --no-restore \
+  --filter-class <Namespace>.<TypeUnderTest>Tests \
+  --minimum-expected-tests <n> --results-directory <TESTAGENT_DIR>/results
+```
+
+The commit message checker (see [Commit messages](#commit-messages)) needs only `bash`; its commands are listed there.
+
 ## Build configuration
 
 - `Directory.Build.props`: shared settings for every project: `net10.0`, nullable, implicit usings,
@@ -54,6 +94,217 @@ dotnet restore --locked-mode && dotnet build -c Release && dotnet test
 - After changing dependencies, run `dotnet restore` (without `--locked-mode`) and commit the updated
   `packages.lock.json` files. CI restores in locked mode (`CI=true`) and fails on a stale lock file.
 - Lock files must not be edited by hand.
+- Don't add a dependency without a reason in the PR. Prefer well-maintained packages with a licence on the
+  dependency review allow-list (see [CI](#ci)).
+
+## Test-first workflow
+
+Every change that adds or changes behaviour starts with a test.
+
+### Red → Green → Refactor
+
+1. **Red:** write a failing test that captures the requirement or reproduces the bug.
+2. Run it and confirm it fails *for the expected reason*, not because of a compile error or a broken setup.
+3. **Green:** write the minimal implementation that makes the test pass.
+4. **Refactor:** clean up the code and tests while all tests stay green.
+
+**Bug fixes** always start with a regression test that reproduces the bug. Keep that test after the fix.
+
+### Definition of done
+
+- New or changed behaviour is covered by tests.
+- The full local gate (see [Commands](#commands)) passes before a PR is opened. If the integration tests can't run
+  (no Docker), say so in the PR.
+
+### Test conventions (.NET)
+
+- **Framework:** [xUnit v3](https://xunit.net/) (`xunit.v3.mtp-v2`) on Microsoft.Testing.Platform, added to every
+  `*Tests` project by `Directory.Build.props`, together with the xUnit analyzers. `dotnet test` runs in native MTP
+  mode (`"test": { "runner": "Microsoft.Testing.Platform" }` in `global.json`).
+  - Don't add VSTest-only packages or switches: `Microsoft.NET.Test.Sdk`, `xunit.runner.visualstudio`, xUnit v2
+    (`xunit`), `--collect`, `coverlet.collector`, or `coverlet.msbuild`.
+  - Don't add `Microsoft.Testing.Extensions.CodeCoverage`: its licence isn't on the allow-list.
+- **Assertions:** xUnit's built-in `Assert`. Don't add an assertion library (FluentAssertions, Shouldly,
+  AwesomeAssertions) without agreeing on it in an issue first.
+- **Layout:** test projects live under `tests/`, grouped by namespace, and mirror the project under test:
+  `tests/Orleans/<Project>.Tests` for unit tests and `tests/Orleans/<Project>.IntegrationTests` for integration tests.
+  Inside a project, folders mirror the source folders (`Conventions/` ↔ `Conventions/`).
+- **Test namespaces** match the project under test with a `.Tests` suffix, plus the folder
+  (`Escendit.Orleans.Streaming.Nats.Tests.Conventions`).
+- **Test classes** are named `<TypeUnderTest>Tests`, and have an XML `<summary>` like the rest of the code.
+- **Test methods** are named as a sentence that states the behaviour, in PascalCase, matching the existing tests:
+  `PartitionIsHashModuloCount`, `HashOfEmptyInputIsOffsetBasis`. Each has an XML `<summary>`.
+- Structure each test body as Arrange / Act / Assert, and test one behaviour per test.
+- Use `[Theory]` with `[InlineData]`, `[MemberData]`, or `TheoryData<…>` for input variations instead of copying
+  tests.
+- Pass `TestContext.Current.CancellationToken` to async APIs under test.
+
+### Kinds of tests
+
+- **Unit tests** are the default. They are fast and isolated, with no I/O, network, clock, or shared state. Replace
+  those dependencies with fakes. They go in `<Project>.Tests`.
+- **Integration tests** cover behaviour across the NATS and Orleans boundaries: publishing to and consuming from
+  JetStream, the queue adapter and receivers, and stream subscription. They go in `<Project>.IntegrationTests`, so the
+  unit tests can run on their own.
+  - They run a silo with **`Microsoft.Orleans.TestingHost`**, and a real NATS server in Docker (available on
+    `ubuntu-latest` in CI).
+  - Cover activation, deactivation, and reactivation of the grains and stream consumers that use the provider, not
+    only the happy path.
+  - Give each test its own stream namespace or subject, so tests can run in parallel.
+
+### Test doubles
+
+- **Fakes first.** Use hand-written in-memory fakes for infrastructure and anything with behaviour or state: NATS,
+  Orleans storage, clocks, and ID generators.
+- If a mock really is the better tool (to verify an interaction, or to stub a narrow interface for one test), propose
+  **NSubstitute** together with `NSubstitute.Analyzers.CSharp` in the PR, pinned in `Directory.Packages.props`, and
+  only in test projects.
+- Don't use Moq or FakeItEasy.
+
+### Writing and fixing tests with agents
+
+These rules apply to every agent that writes, repairs, or audits tests, including the vendored `dotnet-test` agents
+(see [Testing with agents](#testing-with-agents)). Where a vendored agent or skill says otherwise, these rules win.
+
+- **Test-first still applies.** New behaviour and bug fixes start with a failing test, written *before* the code.
+  Generating tests for existing code is only for backfilling untested code, characterization tests before a refactor,
+  or deepening weak tests.
+- **Don't encode bugs.** Update an assertion to match the actual behaviour only when the *test* is wrong. If the
+  behaviour contradicts the issue, the docs, or the NATS or Orleans contract, keep the test red and report a
+  suspected bug. For a suspected security bug, follow [`SECURITY.md`](SECURITY.md) instead.
+- **Deterministic.** No `Thread.Sleep`, no `Task.Delay` to wait, and no wall clock. Use an injected fake
+  `TimeProvider`, completion signals, or a TestingHost integration test.
+- **Test doubles** follow [Test doubles](#test-doubles), not "mock all external dependencies".
+- **Conventions** follow [Test conventions](#test-conventions-net).
+- **Commands** come from [Commands](#commands), and are never inferred from READMEs, project files, or scripts. If a
+  command you need isn't listed there, report it as a blocker instead of guessing.
+- **Plans:** every planned test names its project, its kind (unit or integration), its class, and its method name.
+  If a plan has more than one phase or creates a new test project, show the summary and wait for approval before
+  implementing. Each phase is one `test(<scope>): …` commit.
+- **Running tests:** restore once with `dotnet restore --locked-mode`, then use the scoped run from
+  [Commands](#commands). Report one outcome for the run and for each failing test:
+  - **passed:** every test ran and passed, and at least `<n>` tests ran. Zero tests, or fewer than `<n>`, is never a
+    pass;
+  - **expected red:** a test written before its code fails. That's the red step;
+  - **unexpected failure:** a new test fails that was expected to pass;
+  - **regression:** an existing test fails;
+  - **flaky:** the same test passes and fails without a code change. Report both outputs;
+  - **blocked:** the toolchain or infrastructure (the pinned SDK, Docker, NATS) isn't available. Blocked is not
+    failed;
+  - **build failure:** including analyzer warnings treated as errors, with the diagnostic ID and file:line.
+- **Baseline:** a failure counts as pre-existing only if it also fails in the latest green CI run on `main`.
+- **Auditing tests:** on top of generic quality findings, report as false confidence (P0 or P1): wall-clock time,
+  `Guid.NewGuid`, `System.Random`, `Task.Delay`, or `Thread.Sleep` in tests or the code they cover; infrastructure
+  replaced with a mock instead of a fake; provider behaviour tested without TestingHost, or without a deactivation
+  case; skipped tests. Report as dependency findings (P1) any package banned in
+  [Test conventions](#test-conventions-net) or [Test doubles](#test-doubles). Audits change no files; the report goes
+  in chat or a PR comment.
+- **Never** skip, delete, or weaken a test, and never retry a failing test until it passes. No `Skip`, `[Trait]`
+  exclusions, or `--filter-not-*` options to get a green run.
+- **Edit boundaries:** existing test files are append-only during test generation, test generation doesn't touch
+  production code, and never run `git reset`, `git restore`, `git clean`, or `git stash`.
+- **Pipeline state** (`<TESTAGENT_DIR>`: `research.md`, `plan.md`, `status.md`, results) lives in a temporary
+  directory outside the repository (`mktemp -d`), never inside it, not even under `.git/`. Delete it after the run.
+
+### Rules for agents
+
+- Don't delete, skip (`Skip = ...`), or weaken existing tests to make a change pass.
+- Don't change test expectations without explaining why in the PR description.
+- Report the test commands you ran and their results in the PR description.
+
+## Orleans development
+
+Use this section when a change touches Orleans: the stream provider, queue adapters and receivers, grain interfaces,
+`[GenerateSerializer]` types, `Microsoft.Orleans.*` packages, or tests that use `Microsoft.Orleans.TestingHost`.
+
+- **Claude Code:** delegate to the `orleans-specialist` subagent (`.claude/agents/orleans-specialist.md`), or use the
+  `orleans` skill.
+- **Other agents (Codex, Copilot, Cursor, …):** read `.agents/skills/orleans/SKILL.md`, then only the reference file
+  under `.agents/skills/orleans/references/` that you need. Apply the overrides in
+  `.claude/agents/orleans-specialist.md` as well.
+- Until the agents and skills are vendored (#39), these files don't exist yet. Follow this file directly.
+- **Precedence:** when guidance conflicts, the first source in this list wins:
+  1. this file (a nested `AGENTS.md` overrides it for files under its directory);
+  2. the repository overrides in `.claude/agents/orleans-specialist.md`;
+  3. the vendored `orleans` skill and its references.
+
+Rules for this provider:
+
+- Inject `TimeProvider` and ID generators. Don't call `DateTime.UtcNow`, `DateTimeOffset.UtcNow`, or `Guid.NewGuid`
+  directly in provider code.
+- Cover activation, deactivation, and reactivation of the components that use the provider with
+  `Microsoft.Orleans.TestingHost` in integration tests.
+- Don't use `ConfigureAwait(false)`, `Task.Run`, `Task.Factory.StartNew`, `Parallel.*`, or blocking calls (`.Result`,
+  `.Wait()`, `GetAwaiter().GetResult()`) in code that runs on the Orleans scheduler.
+- Don't use alpha or preview Orleans packages. Every `Microsoft.Orleans.*` package uses `$(OrleansVersion)` (see
+  [Build configuration](#build-configuration)).
+- Never change the wire format by accident: `[GenerateSerializer]` types keep their `[Id]` and `[Alias]` attributes,
+  and NATS subjects keep their layout (see `NatsSubjectBuilder` and `Fnv1a32`). A deliberate change is a breaking
+  change (`!`) with tests on both sides.
+
+## Testing with agents
+
+Use this section when you're asked to write, generate, repair, run, or audit tests, to backfill coverage, or to make
+code testable. The work runs on the vendored first-party
+[`dotnet-test`](https://github.com/dotnet/skills/tree/main/plugins/dotnet-test) plugin. Its entry point is
+`test-engineer`, which hands broad work to its `code-testing-*` workers, `test-quality-auditor`, and
+`testability-migration`.
+
+- **Claude Code:** delegate to the `test-engineer` subagent (`.claude/agents/test-engineer.md`).
+- **Other agents:** read `.agents/plugins/dotnet-test/agents/test-engineer.agent.md`, and load the skills it names
+  from `.agents/skills/<skill>/SKILL.md`.
+- **Repository overlays** in `.agents/skill-overlays/dotnet-test/` are ours. They bind the vendored skills to the
+  commands and layout in this file.
+- Until the agents and skills are vendored (#39), these files don't exist yet. Follow
+  [Writing and fixing tests with agents](#writing-and-fixing-tests-with-agents) directly.
+- **Routing:** tests on `Microsoft.Orleans.TestingHost` go to `orleans-specialist`, review-only requests go to
+  `dotnet-reviewer`, and an in-depth test-quality audit goes to `test-quality-auditor`.
+- **Precedence:** when guidance conflicts, the first source in this list wins:
+  1. this file;
+  2. the repository overlays in `.agents/skill-overlays/dotnet-test/`;
+  3. the vendored `dotnet-test` agents and skills.
+
+## Reviewing changes
+
+Use this section when you're asked to review a PR, diff, or patch, to say what's risky in a change, or to find
+missing tests.
+
+- **Claude Code:** delegate to the `dotnet-reviewer` subagent (`.claude/agents/dotnet-reviewer.md`). It's read-only,
+  and it works alongside the built-in `/code-review` and `/security-review` commands.
+- **Other agents:** read `.agents/skills/code-review/SKILL.md`, then apply the checklist in
+  `.claude/agents/dotnet-reviewer.md`.
+- Until the agents and skills are vendored (#39), review against this file directly: tests first, secrets, pinning
+  and licences, workflow permissions, and no lowered gates.
+- **Domain review:** Orleans changes go to `orleans-specialist` (see [Orleans development](#orleans-development)).
+- **Performance claims:** a `perf(<scope>)` PR needs measured before and after numbers (see
+  [Performance work](#performance-work)). Measurements go to `dotnet-performance`.
+- **Precedence:** when guidance conflicts, the first source in this list wins:
+  1. this file;
+  2. the repository overrides in `.claude/agents/orleans-specialist.md`;
+  3. the review checklist in `.claude/agents/dotnet-reviewer.md`;
+  4. the vendored review skills and their references.
+
+## Performance work
+
+Use this section when there's a measured or reported slowdown, a hot path named in a PR or issue (such as `Fnv1a32`
+partitioning or `NatsSubjectBuilder`), or an explicit request to benchmark or trace. Not as a routine scan on every PR.
+
+- **Claude Code:** delegate to the `dotnet-performance` subagent (`.claude/agents/dotnet-performance.md`), once it's
+  vendored (#39).
+- **Measure, don't estimate.** A `perf(<scope>)` change needs measured before and after numbers, from BenchmarkDotNet
+  or a trace, in the PR description. Both sides are measured the same way, and the setup (runtime, job, hardware) is
+  stated. No numbers, no merge.
+- **Behaviour doesn't change.** Existing tests stay green. If the changed path has no test, add one first. Benchmarks
+  don't replace tests.
+- **Contracts:** never change the wire format for speed (see [Orleans development](#orleans-development)). The
+  partition a key maps to is part of the contract.
+- **Time:** product code takes time from the injected `TimeProvider`. `Stopwatch` is only for benchmarks.
+- **Pinning:** BenchmarkDotNet goes through `Directory.Packages.props` with an exact version. Diagnostic tools get an
+  exact version in a local tool manifest. Never download and run unpinned binaries or scripts.
+- **Artifacts:** benchmark results, traces, and dumps go to a scratch directory outside the repository, are never
+  committed, and are deleted after the analysis.
+- **Benchmark projects** live in `benchmarks/Orleans/<Project>.Benchmarks`, not under `tests/`, and aren't test
+  projects (no `Tests` suffix). CI builds them but never runs them.
 
 ## CI
 
@@ -82,8 +333,8 @@ scanning, and the job fails if any alert is high or critical (security severity 
   outside the allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC.
 
 `.github/workflows/conventional-commits.yml` runs on pull requests (opened, edited, synchronized, reopened) and in
-the merge queue. It checks the rules in *Commit messages* with `scripts/check-commit-message.sh --strict`. All three
-jobs are required checks on `main`:
+the merge queue. It checks the rules in *Commit messages* with `scripts/check-commit-message.sh --strict`. It has
+three jobs:
 
 - **PR title**: checks the PR title. Editing the title re-runs it.
 - **Commit messages**: checks every non-merge commit in the PR (the only job with `pull-requests: read`).
@@ -92,6 +343,8 @@ jobs are required checks on `main`:
 The workflow has no `paths` filter, because a required check that a path filter skips stays pending forever. PRs
 opened by `renovate[bot]` are exempt from the 72-character limit only (`RENOVATE_LOGIN` in the workflow).
 
+Which of these checks block a merge is listed in [Gate status](#gate-status).
+
 Workflow rules:
 
 - The workflow has `permissions: contents: read`. Grant more only per job, and only when that job needs it.
@@ -99,7 +352,40 @@ Workflow rules:
   (`uses: actions/checkout@<sha> # v7.0.1`). When you update an action, update the SHA and the comment together.
 - Pin downloaded tools to a version and a SHA-256 checksum (see the Betterleaks install step).
 
-## Secrets
+## Security
+
+Report vulnerabilities as described in [`SECURITY.md`](SECURITY.md). Never in a public issue, PR, or discussion.
+
+### Gate status
+
+Not every check blocks a merge. Each gate has one of these states:
+
+- **Enforced:** it runs, and a failure blocks the merge or the push.
+- **Runs:** it runs on every PR, but a failure doesn't block the merge, because it isn't a required check. Treat a
+  red result as blocking anyway.
+- **Planned:** it doesn't run yet. The rule that describes it is the target, not a protection.
+
+The repository is public, so the `main` ruleset can require status checks, signatures, and code scanning results.
+
+| Gate | Status | Enforced when |
+| --- | --- | --- |
+| Pull request required for `main`; no force-push or deletion (`main` ruleset) | Enforced | — |
+| Signed commits on `main` (`main` ruleset, see [Git & PR workflow](#git--pr-workflow)) | Enforced | — |
+| CodeQL results (`main` ruleset code scanning rule: security alerts high or higher, and errors and warnings) | Enforced | — |
+| `Analyze (C#)` (`codeql.yml`) | Runs | It's added to the ruleset's required status checks |
+| `PR title`, `Commit messages`, `Checker tests` (`conventional-commits.yml`, see [Commit messages](#commit-messages)) | Runs | They're added to the ruleset's required status checks |
+| `Build, test, pack`, `Secret scan` (`ci.yml`) | Runs | They're added to the ruleset's required status checks |
+| `Submit dependency snapshot`, `Review dependencies` (`dependency-review.yml`) | Runs | `Review dependencies` is added to the ruleset's required status checks |
+| `Vendored agent skills` (`agent-skills.yml`, #39) | Planned | #39 adds the workflow, and it's added to the ruleset's required status checks |
+| Betterleaks and the commit message checker as local hooks (`.pre-commit-config.yaml`) | Runs | Never: local hooks are opt-in. The CI jobs above are the gate |
+
+- Organization admins can bypass the ruleset. Don't ask for a bypass to get a change through.
+- Update this table in the same PR that adds, removes, or turns on a gate, and in the PR that changes a gate's state
+  in the repository settings.
+- A rule elsewhere in this file that says a check "fails CI" describes the check. This table says whether it blocks a
+  merge today. Where they disagree, the table wins.
+
+### Secrets
 
 Betterleaks runs in CI and as a [pre-commit](https://pre-commit.com) hook (`.pre-commit-config.yaml`). Install the hooks
 once per clone:
@@ -117,12 +403,42 @@ pre-commit run betterleaks                                # staged changes
 betterleaks git . --config .gitleaks.toml --redact        # full history, like CI
 ```
 
+- Never commit secrets, tokens, keys, certificates, or connection strings, not even in tests, samples, or docs. Use
+  obviously fake placeholders instead. Locally, use environment variables or `dotnet user-secrets`; in CI, use GitHub
+  Actions secrets.
 - `.gitleaks.toml` extends the built-in Betterleaks rules. Betterleaks never loads it automatically, so always
   pass `--config .gitleaks.toml`.
 - If a finding is a false positive, add a narrow `filter` to `.gitleaks.toml` with a comment explaining why, or put
   `betterleaks:allow` on that line. Never disable a rule wholesale.
-- If a real secret is committed, rotate it. Removing it from history is not enough.
+- If a real secret is committed, rotate it **first**, then tell the maintainers (see [`SECURITY.md`](SECURITY.md)).
+  Removing it from history is not enough, and needs a force-push, so it needs explicit approval.
 - Keep the Betterleaks version in `.pre-commit-config.yaml` (`rev`) the same as in `ci.yml` (`BETTERLEAKS_VERSION`).
+
+### Rules for agents
+
+- Don't disable, suppress, or bypass security checks to make a change pass. That includes analyzers, NuGet audit,
+  CodeQL, dependency review, secret scanning, and commit signing. Examples of bypasses:
+  - `#pragma warning disable`, `[SuppressMessage]`, or `NoWarn` on security rules (CA2xxx, CA3xxx, CA5xxx).
+  - Lowering a severity in `.globalconfig`, or lowering `NuGetAuditLevel`.
+  - `git commit --no-verify`, `--no-gpg-sign`, or `-c commit.gpgsign=false`.
+  - Adding scanner allowlist entries for real findings.
+- **A gate that only runs isn't a protection.** Check [Gate status](#gate-status) before you rely on a gate. Do the
+  check yourself (review your diff for secrets, check a dependency's licence and advisories), and say in the PR what
+  you checked by hand.
+- Don't add a dependency, action, or tool without pinning it as described in this file, and explain in the PR why
+  it's needed.
+- Call out security-relevant changes in their own **Security** section of the PR description. That covers input
+  handling, secrets, permissions, dependencies, CI workflows, and build or release configuration.
+- If you find a vulnerability while working, stop and report it as described in [`SECURITY.md`](SECURITY.md). Don't
+  disclose it in a public issue, commit message, or PR.
+
+## Safety
+
+- Don't run destructive commands (`rm -rf`, `git reset --hard`, `git clean`, deleting branches, etc.) without
+  explicit confirmation.
+- Don't add new third-party dependencies without justification. Prefer well-maintained, permissively licensed
+  packages compatible with Apache 2.0.
+- Don't send repository content or personal data to external services unless asked to.
 
 ## Conventions
 
@@ -141,10 +457,22 @@ betterleaks git . --config .gitleaks.toml --redact        # full history, like C
 
 ## Git & PR workflow
 
+- Never commit directly to `main`; work on a feature branch and open a PR.
+- Write every commit message and PR title as a Conventional Commit (see [Commit messages](#commit-messages)).
+- Reference the related issue in the PR description (`Closes #123`, or `Refs #123` for partial work).
+- Don't commit secrets, credentials, `.env` files, or local tool state (e.g. `.kandev/`,
+  `.claude/settings.local.json`).
+- Sign every commit (GPG or SSH: `git commit -S`, or `commit.gpgsign=true`). `main` requires signed commits, so an
+  unsigned commit in a PR blocks its merge. Don't turn signing off to get a commit through.
+- Don't rewrite published history (force-push to shared branches) without explicit approval. Force-pushing your own
+  PR branch, e.g. after `git rebase --autosquash`, is fine.
+- In the PR description, list the test commands you ran and their results, and add a **Security** section when the
+  change is security-relevant (see [Rules for agents](#rules-for-agents-1)).
+
 ### Commit messages
 
 Every PR title and every non-merge commit in a PR follows
-[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/). CI enforces this (see *Enforcement*
+[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/). CI checks this (see *Enforcement*
 below).
 
 ```text
@@ -155,7 +483,8 @@ below).
 - One space after the colon. The summary is in the imperative mood ("add", not "added" or "adds"), starts with a
   lower-case letter or a digit, and has no trailing period.
 - The whole header is 72 characters or fewer, with no trailing whitespace.
-- The body and footers are free-form. Reference the issue there (`Closes #37`, `Refs #36`).
+- The body and footers are free-form. The body explains *why*. Reference the issue there (`Closes #37`, `Refs #36`),
+  and add `BREAKING CHANGE: …` and `Co-Authored-By:` footers when needed.
 
 | Type | Use for |
 | --- | --- |
@@ -176,14 +505,18 @@ below).
 - Revert with `revert: <original summary>`, not git's default `Revert "…"`.
 - The old `review:` and `qa:` prefixes are not types. Use `test:` for test-only changes, `refactor:` for review
   clean-ups with no behaviour change, and `fix:` when a review finds a bug.
+- A `fix` starts with a regression test (see [Test-first workflow](#test-first-workflow)). A `perf` PR needs before
+  and after numbers (see [Performance work](#performance-work)).
 - PRs are merged with merge commits. The checker skips merge commits, so every other commit in the PR must pass.
   Squash `fixup!`, `squash!` and `amend!` commits (`git rebase -i --autosquash`) before merging; CI rejects them.
 
 **Enforcement.** `.github/workflows/conventional-commits.yml` runs `scripts/check-commit-message.sh` on every pull
-request. `PR title`, `Commit messages` and `Checker tests` are required checks on `main`. To check by hand:
+request, in the `PR title`, `Commit messages` and `Checker tests` jobs. Whether they block a merge is listed in
+[Gate status](#gate-status); treat a red result as blocking either way. To check by hand:
 
 ```sh
 scripts/check-commit-message.sh --title "feat(streaming): add queue adapter"   # a PR title
+scripts/check-commit-message.sh --strict --title "<title>"                    # a PR title, like CI
 scripts/check-commit-message.sh .git/COMMIT_EDITMSG                           # a message file
 scripts/tests/check-commit-message.test.sh                                    # the checker's tests
 ```
