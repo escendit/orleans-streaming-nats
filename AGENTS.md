@@ -502,13 +502,17 @@ jobs:
 
 Notes:
 
-- The job is the only one that gets the `SONAR_TOKEN` repository secret, and only in the `begin` and `end` steps.
-- It's skipped for pull requests from forks: they don't get repository secrets, and fork code must never run in a job
-  that holds one.
+- **Secretless analysis:** there's no stored token. The job (the only one with `id-token: write`) exchanges its GitHub
+  OIDC token for a short-lived, project-scoped SonarQube Cloud token with `SonarSource/sonarqube-auth-action`. It does
+  that once before `begin` and once before `end`, and passes each token only to that step (`export-env: false`).
+  Secretless analysis is turned on in the SonarQube Cloud organization settings, and the repository must stay bound
+  to the project. Any workflow in this repository can get a token for the project, so treat changes to workflows
+  as security-relevant.
+- It's skipped for pull requests from forks: GitHub doesn't grant `id-token: write` to them.
 - It doesn't wait for the quality gate. SonarQube Cloud reports the gate on the pull request through its GitHub app.
 - **Automatic analysis** in SonarQube Cloud (*Administration → Analysis Method*) must stay **off**. It can't import
   coverage, and a scanner run fails while it's on.
-- The analysis builds the solution a second time, so the main build job never holds the token.
+- The analysis builds the solution a second time, so the main build job never gets `id-token: write`.
 
 Which of these checks block a merge is listed in [Gate status](#gate-status).
 

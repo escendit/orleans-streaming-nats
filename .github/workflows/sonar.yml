@@ -21,18 +21,19 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
-  SONAR_ORGANIZATION: escendit
-  SONAR_PROJECT_KEY: escendit_orleans-streaming-nats
 
 jobs:
   analyze:
     name: SonarQube Cloud analysis
-    # Repository secrets aren't available to pull requests from forks, so they aren't analysed.
-    # Fork code must never run in a job that holds SONAR_TOKEN.
+    # Secretless analysis: SonarQube Cloud trusts this repository's GitHub OIDC token and returns a short-lived,
+    # project-scoped token. GitHub doesn't grant id-token: write to pull requests from forks, so they aren't analysed.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
     # ubuntu-latest ships with Docker, which the integration tests use for their NATS server.
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # Lets the job request a GitHub OIDC identity token
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,9 +58,19 @@ jobs:
       - name: Restore tools
         run: dotnet tool restore
 
+      # The token lives 30 minutes by default, so begin and end each get a fresh one. export-env: false keeps it out of
+      # the environment of the other steps; only begin and end see it.
+      - name: Authenticate for begin
+        id: auth-begin
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          export-env: false
+
       - name: Begin analysis
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ steps.auth-begin.outputs.sonar-token }}
+          SONAR_ORGANIZATION: ${{ steps.auth-begin.outputs.organization }}
+          SONAR_PROJECT_KEY: ${{ steps.auth-begin.outputs.project-key }}
           RESULTS: ${{ runner.temp }}/test-results
         run: >-
           dotnet tool run dotnet-sonarscanner begin
@@ -103,9 +114,15 @@ jobs:
           --coverlet-exclude-by-attribute GeneratedCodeAttribute
 
       # Runs only when the build and every test passed, so a failed run never publishes partial coverage.
+      - name: Authenticate for end
+        id: auth-end
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          export-env: false
+
       - name: End analysis
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ steps.auth-end.outputs.sonar-token }}
         run: dotnet tool run dotnet-sonarscanner end /d:sonar.token="$SONAR_TOKEN"
 
       - name: Upload coverage
