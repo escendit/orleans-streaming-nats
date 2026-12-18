@@ -49,3 +49,18 @@ Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException
 Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException() -> void
 Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException(string? message) -> void
 Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException(string? message, System.Exception? innerException) -> void
+Orleans.Hosting.IClusterClientNatsStreamConfigurator
+Orleans.Hosting.INatsStreamConfigurator
+Orleans.Hosting.ISiloNatsStreamConfigurator
+Orleans.Hosting.NatsClientBuilderExtensions
+Orleans.Hosting.NatsSiloBuilderExtensions
+Orleans.Hosting.NatsStreamConfiguratorExtensions
+static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name) -> Orleans.Hosting.IClientBuilder!
+static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name, System.Action<Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions!>! configureOptions) -> Orleans.Hosting.IClientBuilder!
+static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name, System.Action<Orleans.Hosting.IClusterClientNatsStreamConfigurator!>! configure) -> Orleans.Hosting.IClientBuilder!
+static Orleans.Hosting.NatsSiloBuilderExtensions.AddNatsStreams(this Orleans.Hosting.ISiloBuilder! builder, string! name) -> Orleans.Hosting.ISiloBuilder!
+static Orleans.Hosting.NatsSiloBuilderExtensions.AddNatsStreams(this Orleans.Hosting.ISiloBuilder! builder, string! name, System.Action<Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions!>! configureOptions) -> Orleans.Hosting.ISiloBuilder!
+static Orleans.Hosting.NatsSiloBuilderExtensions.AddNatsStreams(this Orleans.Hosting.ISiloBuilder! builder, string! name, System.Action<Orleans.Hosting.ISiloNatsStreamConfigurator!>! configure) -> Orleans.Hosting.ISiloBuilder!
+static Orleans.Hosting.NatsStreamConfiguratorExtensions.ConfigureCache(this Orleans.Hosting.ISiloNatsStreamConfigurator! configurator, int cacheSize = 4096) -> void
+static Orleans.Hosting.NatsStreamConfiguratorExtensions.ConfigureNats(this Orleans.Hosting.INatsStreamConfigurator! configurator, System.Action<Microsoft.Extensions.Options.OptionsBuilder<Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions!>!>! configureOptions) -> void
+static Orleans.Hosting.NatsStreamConfiguratorExtensions.ConfigurePartitioning(this Orleans.Hosting.INatsStreamConfigurator! configurator, int partitionCount) -> void
