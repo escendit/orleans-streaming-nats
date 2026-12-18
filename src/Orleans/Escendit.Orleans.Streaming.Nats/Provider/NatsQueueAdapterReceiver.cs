@@ -29,7 +29,9 @@ using NATS.Client.JetStream.Models;
 /// </para>
 /// <para>
 /// A message that can't be decoded or mapped is logged, without its data or subject, and left unacked: JetStream
-/// delivers it again until <see cref="NatsStreamOptions.MaxDeliver"/>. The dead-letter path will take it over.
+/// delivers it again until <see cref="NatsStreamOptions.MaxDeliver"/>. The dead-letter path will take it over. If
+/// converting a message throws any other exception, the fetch fails and none of its messages becomes pending, so
+/// JetStream delivers all of them again after their ack wait.
 /// </para>
 /// <para>
 /// A message is acked when Orleans reports it delivered (<see cref="MessagesDeliveredAsync(IList{IBatchContainer},
@@ -176,13 +178,24 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             return [];
         }
 
+        // The fetched messages become pending only once the whole batch has been converted: if a conversion throws,
+        // none of them reaches Orleans, so none may be kept alive by in-progress acks.
         var containers = new List<IBatchContainer>(messages.Count);
+        var fetched = new List<(ulong StreamSequence, PendingMessage Pending)>(messages.Count);
         foreach (var message in messages)
         {
             if (ToContainer(message) is { } container)
             {
                 containers.Add(container);
+                fetched.Add((
+                    message.StreamSequence,
+                    new(container.SequenceToken, message.Acknowledger, message.NumDelivered, _timeProvider.GetUtcNow())));
             }
+        }
+
+        foreach (var (streamSequence, pending) in fetched)
+        {
+            _pending[streamSequence] = pending;
         }
 
         return containers;
@@ -267,9 +280,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             return null;
         }
 
-        var token = NextToken(message.StreamSequence);
-        _pending[message.StreamSequence] = new(token, message.Acknowledger, message.NumDelivered, _timeProvider.GetUtcNow());
-        return new NatsBatchContainer(streamId, token, cloudEvent);
+        return new NatsBatchContainer(streamId, NextToken(message.StreamSequence), cloudEvent);
     }
 
     /// <summary>

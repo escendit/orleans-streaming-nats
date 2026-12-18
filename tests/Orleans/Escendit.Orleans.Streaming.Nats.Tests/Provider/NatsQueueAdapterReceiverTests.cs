@@ -38,6 +38,7 @@ public class NatsQueueAdapterReceiverTests
     private readonly FakeTimeProvider _timeProvider = new();
     private readonly FakeLogger<NatsQueueAdapterReceiver> _logger = new();
     private readonly NatsCloudEventFormatter _formatter = new();
+    private readonly FakeCloudEventStreamIdMapper _streamIdMapper = new();
 
     private FakeNatsPartitionConsumer Consumer => _client.Consumer;
 
@@ -297,6 +298,27 @@ public class NatsQueueAdapterReceiverTests
         Assert.Equal(41UL, entry.Properties["StreamSequence"]);
         Assert.Equal("evt-41", entry.Properties["CloudEventId"]);
         AssertNotLogged(entry, Subject, Organization, AggregateId);
+    }
+
+    /// <summary>
+    /// When the stream ID mapper throws an exception outside its contract, the fetch fails, and the messages fetched
+    /// before the failing one aren't kept pending: they get no in-progress ack, so JetStream delivers them again after
+    /// their ack wait.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task MessagesOfAFailedFetchAreNotKeptPending()
+    {
+        using var receiver = await CreateInitializedReceiverAsync(NoBackOff(TimeSpan.FromSeconds(60)));
+        var first = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(BinaryMessage(1, acknowledger: first), BinaryMessage(2));
+        _streamIdMapper.ThrowForId = "evt-2";
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => FetchAsync(receiver));
+        _timeProvider.Advance(TimeSpan.FromSeconds(30));
+        await FetchAsync(receiver);
+
+        Assert.Equal(0, first.InProgressAcks);
     }
 
     /// <summary>
@@ -600,7 +622,7 @@ public class NatsQueueAdapterReceiverTests
             Partition,
             options ?? new NatsStreamOptions(),
             _client,
-            new DefaultCloudEventStreamIdMapper(),
+            _streamIdMapper,
             _formatter,
             _timeProvider,
             _logger);
