@@ -21,6 +21,11 @@
   <!-- CloudEvents -->
   <ItemGroup>
     <PackageVersion Include="CloudNative.CloudEvents" Version="2.9.0" />
+    <PackageVersion Include="CloudNative.CloudEvents.SystemTextJson" Version="2.9.0" />
+  </ItemGroup>
+  <!-- NATS -->
+  <ItemGroup>
+    <PackageVersion Include="NATS.Client.Core" Version="3.4.1" />
   </ItemGroup>
   <!-- Build tooling -->
   <ItemGroup>

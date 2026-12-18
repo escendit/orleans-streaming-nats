@@ -66,14 +66,31 @@ internal static class SubjectToken
     {
         ArgumentNullException.ThrowIfNull(value, paramName);
 
-        foreach (var range in value.AsSpan().Split(Separator))
+        var violation = GetSubjectViolation(value);
+        if (violation is not null)
         {
-            var violation = GetViolation(value.AsSpan()[range]);
+            throw new ArgumentException($"Subject '{value}' has a token that {violation}.", paramName);
+        }
+    }
+
+    /// <summary>
+    /// Describes why a <c>.</c>-separated sequence of subject tokens is invalid.
+    /// </summary>
+    /// <param name="value">The value.</param>
+    /// <returns>Why its first invalid token is invalid (an empty value, or a leading, trailing, or doubled <c>.</c>,
+    /// gives an empty token), or <see langword="null"/> if every token is valid.</returns>
+    internal static string? GetSubjectViolation(ReadOnlySpan<char> value)
+    {
+        foreach (var range in value.Split(Separator))
+        {
+            var violation = GetViolation(value[range]);
             if (violation is not null)
             {
-                throw new ArgumentException($"Subject '{value}' has a token that {violation}.", paramName);
+                return violation;
             }
         }
+
+        return null;
     }
 
     /// <summary>
