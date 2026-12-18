@@ -156,7 +156,8 @@ Every change that adds or changes behaviour starts with a test.
   (`Escendit.Orleans.Streaming.Nats.Tests.Conventions`).
 - **Test classes** are named `<TypeUnderTest>Tests`, and have an XML `<summary>` like the rest of the code.
 - **Test methods** are named as a sentence that states the behaviour, in PascalCase, matching the existing tests:
-  `PartitionIsHashModuloCount`, `HashOfEmptyInputIsOffsetBasis`. Each has an XML `<summary>`.
+  `PartitionIsHashModuloCount`, `HashOfEmptyInputIsOffsetBasis`. Each has an XML `<summary>`. Shell test
+  functions use snake case instead (see [Shell scripts](#shell-scripts)).
 - Structure each test body as Arrange / Act / Assert, and test one behaviour per test.
 - Use `[Theory]` with `[InlineData]`, `[MemberData]`, or `TheoryData<…>` for input variations instead of copying
   tests.
@@ -632,6 +633,22 @@ to what a library needs.
 - Do not suppress analyzer findings to make the build pass; fix the code. If a suppression really is
   justified, keep it local (`#pragma` or `[SuppressMessage]` with a `Justification`).
 - Do not use `ConfigureAwait(false)` in code that runs inside Orleans (grains, stream adapters and receivers).
+
+### Shell scripts
+
+Scripts in `scripts/` and their tests in `scripts/tests/` are Bash (`set -euo pipefail`). SonarCloud analyses them
+with its built-in shell rules, which can't be configured per repository, so follow them instead of excluding them:
+
+- **Function names are snake_case** (`shell:S100`). Test functions keep the given/when/then shape in snake case:
+  `given_<context>_when_<action>_then_<expected_result>`, e.g. `given_type_and_summary_when_checking_then_succeeds`.
+  C# tests keep their PascalCase names (see [Test conventions](#test-conventions-net)).
+- **Copy positional parameters into named locals** before using them (`shell:S7679`):
+  `local expected="$1"`, then use `$expected`. This applies to one-line helpers too.
+- **Name a literal that repeats** as a constant (`shell:S1192`), e.g. `readonly KIND_PLUGIN="plugin"`.
+- **Every `case` has a default `*)` branch** (`shell:S131`), which fails loudly on an unexpected value.
+- Don't add a SonarCloud issue exclusion or turn a rule off to get a clean analysis. If a rule really doesn't fit,
+  raise it in an issue first.
+- When you port a script from `escendit/platform`, apply these conventions and say so in the script's header comment.
 
 ## Git & PR workflow
 
