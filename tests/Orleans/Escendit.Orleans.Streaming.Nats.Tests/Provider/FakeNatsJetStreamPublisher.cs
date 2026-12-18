@@ -33,6 +33,13 @@ internal sealed class FakeNatsJetStreamPublisher : INatsJetStreamPublisher
     /// <value>The exception.</value>
     public Exception? Exception { get; set; }
 
+    /// <summary>
+    /// Gets or sets a log that records every publish as <c>publish</c>, so a test can check its order against other
+    /// calls, or <see langword="null"/>.
+    /// </summary>
+    /// <value>The call log.</value>
+    public IList<string>? CallLog { get; set; }
+
     /// <inheritdoc />
     public ValueTask<NatsPublishAck> PublishAsync(
         string subject,
@@ -42,6 +49,7 @@ internal sealed class FakeNatsJetStreamPublisher : INatsJetStreamPublisher
     {
         var index = _published.Count;
         _published.Add(new(subject, data.ToArray(), headers, cancellationToken));
+        CallLog?.Add("publish");
 
         return Exception is null
             ? ValueTask.FromResult(Ack(index))
