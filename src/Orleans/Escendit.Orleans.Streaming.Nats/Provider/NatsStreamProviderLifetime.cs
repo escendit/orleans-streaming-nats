@@ -39,10 +39,10 @@ internal sealed class NatsStreamProviderLifetime
     /// </summary>
     /// <param name="name">The provider name.</param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or white space only.</exception>
     public NatsStreamProviderLifetime(string name)
     {
-        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
 
         _observerName = $"{nameof(NatsStreamProviderLifetime)}-{name}";
         Token = _cancellation.Token;

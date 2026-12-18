@@ -98,12 +98,12 @@ internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
     /// </list>
     /// </remarks>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="key"/> isn't a non-empty string.</exception>
+    /// <exception cref="ArgumentException"><paramref name="key"/> isn't a string with a character other than white space.</exception>
     /// <exception cref="InvalidOperationException">A required service isn't registered.</exception>
     public static NatsQueueAdapterFactory Create(IServiceProvider services, object? key)
     {
         ArgumentNullException.ThrowIfNull(services);
-        if (key is not string { Length: > 0 } name)
+        if (key is not string name || string.IsNullOrWhiteSpace(name))
         {
             throw new ArgumentException("The key of a NATS stream provider must be its name.", nameof(key));
         }

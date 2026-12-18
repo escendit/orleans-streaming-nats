@@ -99,12 +99,14 @@ public sealed class NatsStreamProviderLifetimeTests
     }
 
     /// <summary>
-    /// A lifetime needs the provider name.
+    /// A lifetime needs the provider name; a name of white space only counts as empty.
     /// </summary>
     /// <param name="name">The invalid name.</param>
     [Theory]
     [InlineData(null)]
     [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t")]
     public void ConstructorRejectsMissingName(string? name) =>
         Assert.ThrowsAny<ArgumentException>(() => new NatsStreamProviderLifetime(name!));
 }

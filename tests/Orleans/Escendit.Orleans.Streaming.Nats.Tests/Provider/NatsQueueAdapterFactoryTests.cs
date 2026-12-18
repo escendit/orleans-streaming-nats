@@ -303,6 +303,18 @@ public sealed class NatsQueueAdapterFactoryTests : IDisposable
         Assert.Throws<ArgumentException>(() => NatsQueueAdapterFactory.Create(provider, 42));
     }
 
+    /// <summary>
+    /// A key of white space only isn't a provider name.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CreateRejectsAWhitespaceKey()
+    {
+        await using var provider = CreateServices().BuildServiceProvider();
+
+        Assert.Throws<ArgumentException>(() => NatsQueueAdapterFactory.Create(provider, "   "));
+    }
+
     private ServiceCollection CreateServices()
     {
         var services = new ServiceCollection();

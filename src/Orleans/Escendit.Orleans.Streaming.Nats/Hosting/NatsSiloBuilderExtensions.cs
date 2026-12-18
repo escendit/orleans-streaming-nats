@@ -35,7 +35,7 @@ public static class NatsSiloBuilderExtensions
     /// <param name="name">The provider name.</param>
     /// <returns><paramref name="builder"/>, for chaining.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or white space only.</exception>
     public static ISiloBuilder AddNatsStreams(this ISiloBuilder builder, string name) =>
         builder.AddNatsStreams(name, (Action<ISiloNatsStreamConfigurator>)(static _ => { }));
 
@@ -47,11 +47,11 @@ public static class NatsSiloBuilderExtensions
     /// <param name="configure">Configures the provider.</param>
     /// <returns><paramref name="builder"/>, for chaining.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or white space only.</exception>
     public static ISiloBuilder AddNatsStreams(this ISiloBuilder builder, string name, Action<ISiloNatsStreamConfigurator> configure)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(configure);
 
         configure(new SiloNatsStreamConfigurator(name, configureServices => builder.ConfigureServices(configureServices)));
@@ -66,7 +66,7 @@ public static class NatsSiloBuilderExtensions
     /// <param name="configureOptions">Configures the <see cref="NatsStreamOptions"/> of the provider.</param>
     /// <returns><paramref name="builder"/>, for chaining.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is empty or white space only.</exception>
     public static ISiloBuilder AddNatsStreams(this ISiloBuilder builder, string name, Action<NatsStreamOptions> configureOptions)
     {
         ArgumentNullException.ThrowIfNull(configureOptions);

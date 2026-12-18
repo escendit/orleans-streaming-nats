@@ -210,12 +210,14 @@ public sealed class NatsSiloBuilderExtensionsTests
     }
 
     /// <summary>
-    /// A provider needs a builder and a name.
+    /// A provider needs a builder and a name; a name of white space only counts as empty.
     /// </summary>
     /// <param name="name">The invalid name.</param>
     [Theory]
     [InlineData(null)]
     [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\t")]
     public void AddNatsStreamsRejectsMissingName(string? name)
     {
         var builder = CreateBuilder();
