@@ -81,6 +81,17 @@ scanning, and the job fails if any alert is high or critical (security severity 
 - **Review dependencies** (pull requests): fails on any new dependency with a known vulnerability, or on a license
   outside the allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC.
 
+`.github/workflows/conventional-commits.yml` runs on pull requests (opened, edited, synchronized, reopened) and in
+the merge queue. It checks the rules in *Commit messages* with `scripts/check-commit-message.sh --strict`. All three
+jobs are required checks on `main`:
+
+- **PR title**: checks the PR title. Editing the title re-runs it.
+- **Commit messages**: checks every non-merge commit in the PR (the only job with `pull-requests: read`).
+- **Checker tests**: runs `scripts/tests/check-commit-message.test.sh`.
+
+The workflow has no `paths` filter, because a required check that a path filter skips stays pending forever. PRs
+opened by `renovate[bot]` are exempt from the 72-character limit only (`RENOVATE_LOGIN` in the workflow).
+
 Workflow rules:
 
 - The workflow has `permissions: contents: read`. Grant more only per job, and only when that job needs it.
