@@ -231,7 +231,7 @@ public sealed class LifecycleTests
         NatsTestNames names,
         ReceivedEvents received,
         Action<NatsStreamOptions> configure,
-        IReadOnlyList<TestEvent> events,
+        List<TestEvent> events,
         CancellationToken cancellationToken)
     {
         await using var cluster = await NatsTestCluster.DeployAsync(
