@@ -5,6 +5,8 @@ namespace Escendit.Orleans.Streaming.Nats.Diagnostics;
 
 using System.Diagnostics;
 using System.Reflection;
+using Escendit.Orleans.Streaming.Nats.CloudEvents;
+using NATS.Client.Core;
 
 /// <summary>
 /// The telemetry of the NATS stream provider: the name of its <see cref="ActivitySource"/> and of its
@@ -147,6 +149,52 @@ public static class NatsStreamingTelemetry
                 new(MessagingMessageId, messageId),
             ],
             links: links);
+    }
+
+    /// <summary>
+    /// Starts the consumer span of a received message. Its parent is the message's <c>ce-traceparent</c> and
+    /// <c>ce-tracestate</c>, read before the CloudEvent is decoded; without a valid <c>ce-traceparent</c>, it's
+    /// <see cref="Activity.Current"/>, which the pulling agent doesn't have, so the span is a root.
+    /// </summary>
+    /// <param name="headers">The message headers, or <see langword="null"/>.</param>
+    /// <param name="subject">The NATS subject.</param>
+    /// <param name="consumerName">The durable consumer name.</param>
+    /// <param name="streamSequence">The stream sequence of the message.</param>
+    /// <param name="numDelivered">The delivery count of the message.</param>
+    /// <returns>The span, or <see langword="null"/> if nothing samples it.</returns>
+    internal static Activity? StartReceive(
+        NatsHeaders? headers,
+        string subject,
+        string consumerName,
+        ulong streamSequence,
+        ulong numDelivered)
+    {
+        if (!ActivitySource.HasListeners())
+        {
+            return null;
+        }
+
+        var parent = default(ActivityContext);
+        if (TraceContextHeaders.TryRead(headers, out var traceParent, out var traceState)
+            && !ActivityContext.TryParse(traceParent, traceState, isRemote: true, out parent))
+        {
+            parent = default;
+        }
+
+        return ActivitySource.StartActivity(
+            "receive",
+            ActivityKind.Consumer,
+            parent,
+            tags:
+            [
+                new(MessagingSystem, MessagingSystemNats),
+                new(MessagingOperationType, "receive"),
+                new(MessagingOperationName, "receive"),
+                new(MessagingDestinationName, subject),
+                new(MessagingConsumerGroupName, consumerName),
+                new(MessagingNatsStreamSequence, unchecked((long)streamSequence)),
+                new(MessagingNatsDeliveryCount, unchecked((long)numDelivered)),
+            ]);
     }
 
     /// <summary>

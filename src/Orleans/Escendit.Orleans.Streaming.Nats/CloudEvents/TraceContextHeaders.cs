@@ -4,10 +4,12 @@
 namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using NATS.Client.Core;
 
 /// <summary>
-/// Adds the trace context of an activity to an encoded CloudEvent that has none.
+/// Adds the trace context of an activity to an encoded CloudEvent that has none, and reads it from a received
+/// message.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -48,5 +50,45 @@ internal static class TraceContextHeaders
         {
             headers[TraceStateHeader] = NatsHeaderValueEncoding.Encode(activity.TraceStateString);
         }
+    }
+
+    /// <summary>
+    /// Reads <c>ce-traceparent</c> and <c>ce-tracestate</c> from the headers of a received message, without decoding
+    /// the CloudEvent.
+    /// </summary>
+    /// <param name="headers">The headers, or <see langword="null"/>.</param>
+    /// <param name="traceParent">The decoded <c>traceparent</c>, or <see langword="null"/>. It isn't validated.</param>
+    /// <param name="traceState">The decoded <c>tracestate</c>, or <see langword="null"/> if there is none or it is
+    /// malformed.</param>
+    /// <returns><see langword="true"/> if the headers have exactly one well-formed <c>ce-traceparent</c>.</returns>
+    public static bool TryRead(
+        NatsHeaders? headers,
+        [NotNullWhen(true)] out string? traceParent,
+        out string? traceState)
+    {
+        traceParent = null;
+        traceState = null;
+        if (!TryReadSingle(headers, TraceParentHeader, out var parent))
+        {
+            return false;
+        }
+
+        traceParent = parent;
+        if (TryReadSingle(headers, TraceStateHeader, out var state))
+        {
+            traceState = state;
+        }
+
+        return true;
+    }
+
+    private static bool TryReadSingle(NatsHeaders? headers, string name, [NotNullWhen(true)] out string? value)
+    {
+        value = null;
+        return headers is not null
+            && headers.TryGetValue(name, out var values)
+            && values.Count == 1
+            && values[0] is { } encoded
+            && NatsHeaderValueEncoding.TryDecode(encoded, out value);
     }
 }

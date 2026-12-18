@@ -110,6 +110,67 @@ public class TraceContextHeadersTests
         Assert.Empty(headers);
     }
 
+    /// <summary>
+    /// The trace context of a received message is read from its headers, decoded.
+    /// </summary>
+    [Fact]
+    public void TryReadReturnsDecodedTraceParentAndState()
+    {
+        var headers = new NatsHeaders
+        {
+            [TraceParentHeader] = ExistingTraceParent,
+            [TraceStateHeader] = NatsHeaderValueEncoding.Encode("congo=t61rcWkgMzE,rojo=00f067aa0ba902b7"),
+        };
+
+        var found = TraceContextHeaders.TryRead(headers, out var traceParent, out var traceState);
+
+        Assert.True(found);
+        Assert.Equal(ExistingTraceParent, traceParent);
+        Assert.Equal("congo=t61rcWkgMzE,rojo=00f067aa0ba902b7", traceState);
+    }
+
+    /// <summary>
+    /// A <c>ce-traceparent</c> without <c>ce-tracestate</c> is read with no trace state.
+    /// </summary>
+    [Fact]
+    public void TryReadWithoutTraceStateReturnsNullState()
+    {
+        var headers = new NatsHeaders { [TraceParentHeader] = ExistingTraceParent };
+
+        var found = TraceContextHeaders.TryRead(headers, out var traceParent, out var traceState);
+
+        Assert.True(found);
+        Assert.Equal(ExistingTraceParent, traceParent);
+        Assert.Null(traceState);
+    }
+
+    /// <summary>
+    /// Headers without <c>ce-traceparent</c>, or no headers at all, have no trace context.
+    /// </summary>
+    [Fact]
+    public void TryReadWithoutTraceParentReturnsFalse()
+    {
+        var headers = new NatsHeaders { [TraceStateHeader] = "congo=t61rcWkgMzE" };
+
+        Assert.False(TraceContextHeaders.TryRead(headers, out var traceParent, out var traceState));
+        Assert.Null(traceParent);
+        Assert.Null(traceState);
+        Assert.False(TraceContextHeaders.TryRead(headers: null, out _, out _));
+    }
+
+    /// <summary>
+    /// A <c>ce-traceparent</c> that is repeated, or isn't a well-formed header value, isn't read.
+    /// </summary>
+    [Fact]
+    public void TryReadIgnoresRepeatedOrMalformedTraceParent()
+    {
+        var repeated = new NatsHeaders { [TraceParentHeader] = new([ExistingTraceParent, ParentTraceParent]) };
+        var malformed = new NatsHeaders { [TraceParentHeader] = "00-%zz" };
+
+        Assert.False(TraceContextHeaders.TryRead(repeated, out _, out _));
+        Assert.False(TraceContextHeaders.TryRead(malformed, out _, out _));
+    }
+
     private static Activity StartActivity()
     {
         var activity = new Activity("test");
