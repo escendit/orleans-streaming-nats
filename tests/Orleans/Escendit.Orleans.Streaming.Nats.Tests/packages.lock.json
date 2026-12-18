@@ -735,7 +735,8 @@
           "CloudNative.CloudEvents": "[2.9.0, )",
           "CloudNative.CloudEvents.SystemTextJson": "[2.9.0, )",
           "Microsoft.Orleans.Streaming": "[10.4.2, )",
-          "NATS.Client.Core": "[3.4.1, )"
+          "NATS.Client.Core": "[3.4.1, )",
+          "NATS.Client.JetStream": "[3.4.1, )"
         }
       },
       "CloudNative.CloudEvents": {
@@ -799,6 +800,15 @@
           "Microsoft.Extensions.Primitives": "6.0.0",
           "NATS.Client.Abstractions": "3.4.1",
           "NATS.NKeys": "1.0.1"
+        }
+      },
+      "NATS.Client.JetStream": {
+        "type": "CentralTransitive",
+        "requested": "[3.4.1, )",
+        "resolved": "3.4.1",
+        "contentHash": "E7VyM76sdcrqEN8pjMmZhxfX1r02LMLnk5qcMVCbKeK+73NP6YEWQKAHGh7V5Ltwvzdc7grtZzINYKL+VekSsg==",
+        "dependencies": {
+          "NATS.Client.Core": "3.4.1"
         }
       }
     }
