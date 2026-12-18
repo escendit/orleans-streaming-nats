@@ -15,13 +15,31 @@ using Xunit;
 internal sealed class NatsTestNames
 {
     private NatsTestNames(string id)
+        : this($"nats-{id}", $"T{id.ToUpperInvariant()}", $"t{id}", $"T{id.ToUpperInvariant()}_DLQ", $"dlq.t{id}")
     {
-        Provider = $"nats-{id}";
-        Stream = $"T{id.ToUpperInvariant()}";
-        SubjectPrefix = $"t{id}";
-        DeadLetterStream = $"{Stream}_DLQ";
-        DeadLetterSubjectPrefix = $"dlq.{SubjectPrefix}";
     }
+
+    private NatsTestNames(
+        string provider,
+        string stream,
+        string subjectPrefix,
+        string deadLetterStream,
+        string deadLetterSubjectPrefix)
+    {
+        Provider = provider;
+        Stream = stream;
+        SubjectPrefix = subjectPrefix;
+        DeadLetterStream = deadLetterStream;
+        DeadLetterSubjectPrefix = deadLetterSubjectPrefix;
+    }
+
+    /// <summary>
+    /// Gets the provider's default names, with the provider <c>nats</c>: the streams <c>EVENTS</c> and
+    /// <c>EVENTS_DLQ</c>, and the subject prefixes <c>events</c> and <c>dlq.events</c>. Only a test with its own NATS
+    /// server may use them, because they're the same for every test.
+    /// </summary>
+    /// <value>The default names.</value>
+    public static NatsTestNames Defaults { get; } = new("nats", "EVENTS", "events", "EVENTS_DLQ", "dlq.events");
 
     /// <summary>
     /// Gets the name of the stream provider. It is also the consumer prefix.

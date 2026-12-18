@@ -66,11 +66,44 @@ internal sealed class NatsTestCluster : IAsyncDisposable
         Action<NatsStreamOptions>? configure = null,
         Action<ISiloBuilder>? configureSilo = null)
     {
+        ArgumentNullException.ThrowIfNull(nats);
+
         var url = nats.ConnectionString;
+        return CreateBuilder(
+            () => new NatsConnection(new NatsOpts { Url = url }),
+            names,
+            received,
+            silos,
+            configure,
+            configureSilo);
+    }
+
+    /// <summary>
+    /// Creates the builder of a cluster with a NATS stream provider on the test's stream, whose silos connect with the
+    /// given connections. The caller may configure it further, builds it, and deploys it.
+    /// </summary>
+    /// <param name="connect">Creates the NATS connection of a silo.</param>
+    /// <param name="names">The names of the test.</param>
+    /// <param name="received">Records the events the consumer grains receive.</param>
+    /// <param name="silos">The number of silos.</param>
+    /// <param name="configure">Configures the provider's options further.</param>
+    /// <param name="configureSilo">Configures each silo further, for example the provider's pulling agent.</param>
+    /// <returns>The builder.</returns>
+    public static InProcessTestClusterBuilder CreateBuilder(
+        Func<INatsConnection> connect,
+        NatsTestNames names,
+        ReceivedEvents received,
+        short silos = 1,
+        Action<NatsStreamOptions>? configure = null,
+        Action<ISiloBuilder>? configureSilo = null)
+    {
+        ArgumentNullException.ThrowIfNull(connect);
+        ArgumentNullException.ThrowIfNull(names);
+
         var builder = new InProcessTestClusterBuilder(silos);
         builder.ConfigureSilo((_, silo) =>
         {
-            silo.Services.AddSingleton<INatsConnection>(_ => new NatsConnection(new NatsOpts { Url = url }));
+            silo.Services.AddSingleton(_ => connect());
             silo.Services.AddSingleton(received);
             silo.AddMemoryGrainStorage("PubSubStore");
             silo.AddNatsStreams(names.Provider, options =>
@@ -137,7 +170,31 @@ internal sealed class NatsTestCluster : IAsyncDisposable
         ReceivedEvents? received = null)
     {
         received ??= new ReceivedEvents();
-        var cluster = CreateBuilder(nats, names, received, silos, configure, configureSilo).Build();
+        return await DeployAsync(
+            CreateBuilder(nats, names, received, silos, configure, configureSilo),
+            names,
+            received,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Builds and starts a cluster from a builder that <see cref="CreateBuilder(Func{INatsConnection}, NatsTestNames, ReceivedEvents, short, Action{NatsStreamOptions}?, Action{ISiloBuilder}?)"/>
+    /// created, without creating the streams first.
+    /// </summary>
+    /// <param name="builder">The builder.</param>
+    /// <param name="names">The names the builder uses.</param>
+    /// <param name="received">The record the builder's silos write the received events to.</param>
+    /// <param name="cancellationToken">Cancels the start.</param>
+    /// <returns>The started cluster.</returns>
+    public static async Task<NatsTestCluster> DeployAsync(
+        InProcessTestClusterBuilder builder,
+        NatsTestNames names,
+        ReceivedEvents received,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+
+        var cluster = builder.Build();
         try
         {
             await cluster.DeployAsync(cancellationToken);

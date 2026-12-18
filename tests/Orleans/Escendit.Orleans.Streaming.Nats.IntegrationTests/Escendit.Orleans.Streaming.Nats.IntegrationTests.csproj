@@ -6,4 +6,8 @@
     <PackageReference Include="Microsoft.Orleans.TestingHost" />
     <PackageReference Include="Testcontainers.Nats" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The NATS permissions the README suggests; NatsPermissionsServer mounts them into its server. -->
+    <EmbeddedResource Include="Hosting/nats-permissions.conf" LogicalName="nats-permissions.conf" />
+  </ItemGroup>
 </Project>
