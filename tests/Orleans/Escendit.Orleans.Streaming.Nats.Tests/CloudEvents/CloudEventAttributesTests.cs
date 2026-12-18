@@ -75,4 +75,60 @@ public class CloudEventAttributesTests
         // Assert
         Assert.Same(CloudNative.CloudEvents.Extensions.Partitioning.PartitionKeyAttribute, attribute);
     }
+
+    /// <summary>
+    /// A required string attribute that is set is returned.
+    /// </summary>
+    [Fact]
+    public void GetRequiredStringReturnsValue()
+    {
+        // Arrange
+        var cloudEvent = new CloudEvent { Subject = "order-12345" };
+
+        // Act
+        var value = CloudEventAttributes.GetRequiredString(cloudEvent, "subject");
+
+        // Assert
+        Assert.Equal("order-12345", value);
+    }
+
+    /// <summary>
+    /// A required string attribute that is missing is rejected, naming the attribute.
+    /// </summary>
+    [Fact]
+    public void GetRequiredStringRejectsMissingAttribute()
+    {
+        // Arrange
+        var cloudEvent = new CloudEvent();
+
+        // Act
+        var exception = Assert.Throws<ArgumentException>(
+            () => CloudEventAttributes.GetRequiredString(cloudEvent, CloudEventAttributes.Organization));
+
+        // Assert
+        Assert.Equal("cloudEvent", exception.ParamName);
+        Assert.Contains("'organization' is required", exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A required string attribute whose value isn't a string is rejected, naming the attribute.
+    /// </summary>
+    [Fact]
+    public void GetRequiredStringRejectsNonStringAttribute()
+    {
+        // Arrange
+        var organization = CloudEventAttribute.CreateExtension(
+            CloudEventAttributes.Organization,
+            CloudEventAttributeType.Integer);
+        var cloudEvent = new CloudEvent([organization]);
+        cloudEvent[organization] = 1;
+
+        // Act
+        var exception = Assert.Throws<ArgumentException>(
+            () => CloudEventAttributes.GetRequiredString(cloudEvent, CloudEventAttributes.Organization));
+
+        // Assert
+        Assert.Equal("cloudEvent", exception.ParamName);
+        Assert.Contains("'organization' must be a string", exception.Message, StringComparison.Ordinal);
+    }
 }

@@ -99,4 +99,23 @@ internal static class CloudEventAttributes
         CloudEventAttribute.CreateExtension(AuthId, CloudEventAttributeType.String),
         CloudEventAttribute.CreateExtension(DataRef, CloudEventAttributeType.UriReference),
     ];
+
+    /// <summary>
+    /// Returns the value of a CloudEvent attribute that must be set and must be a string.
+    /// </summary>
+    /// <param name="cloudEvent">The CloudEvent.</param>
+    /// <param name="attributeName">The name of the attribute.</param>
+    /// <returns>The value.</returns>
+    /// <exception cref="ArgumentException">The attribute is missing or not a string.</exception>
+    internal static string GetRequiredString(CloudEvent cloudEvent, string attributeName) =>
+        cloudEvent[attributeName] switch
+        {
+            string value => value,
+            null => throw new ArgumentException(
+                $"CloudEvent attribute '{attributeName}' is required.",
+                nameof(cloudEvent)),
+            _ => throw new ArgumentException(
+                $"CloudEvent attribute '{attributeName}' must be a string.",
+                nameof(cloudEvent)),
+        };
 }
