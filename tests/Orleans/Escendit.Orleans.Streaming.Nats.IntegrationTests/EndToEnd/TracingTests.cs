@@ -4,7 +4,6 @@
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.EndToEnd;
 
 using System.Diagnostics;
-using System.Globalization;
 using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
 using Xunit;
 
@@ -14,7 +13,6 @@ using Xunit;
 public sealed class TracingTests
 {
     private const int Timeout = 60_000;
-    private const int DefaultPartitionCount = 32;
     private const string DestinationTag = "messaging.destination.name";
     private const string TraceId = "0af7651916cd43dd8448eb211c80319c";
     private const string SpanId = "b7ad6b7169203331";
@@ -41,7 +39,7 @@ public sealed class TracingTests
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var cluster = await NatsTestCluster.StartAsync(_nats, cancellationToken);
         var published = TestEvent.Placed("evt-0001", "order-1") with { TraceParent = $"00-{TraceId}-{SpanId}-01" };
-        using var recorder = ActivityRecorder.ForTag(DestinationTag, Subject(cluster.Names, published));
+        using var recorder = ActivityRecorder.ForTag(DestinationTag, cluster.Names.SubjectOf(published));
         var consumer = await cluster.SubscribeAsync(published.StreamNamespace, published.StreamKey);
 
         await cluster.Producer.PublishAsync([published]);
@@ -67,7 +65,7 @@ public sealed class TracingTests
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var cluster = await NatsTestCluster.StartAsync(_nats, cancellationToken);
         var published = TestEvent.Placed("evt-0001", "order-1");
-        using var recorder = ActivityRecorder.ForTag(DestinationTag, Subject(cluster.Names, published));
+        using var recorder = ActivityRecorder.ForTag(DestinationTag, cluster.Names.SubjectOf(published));
         var consumer = await cluster.SubscribeAsync(published.StreamNamespace, published.StreamKey);
 
         await cluster.Producer.PublishAsync([published]);
@@ -78,9 +76,4 @@ public sealed class TracingTests
         Assert.Equal(publish.TraceId, receive.TraceId);
         Assert.Equal(publish.SpanId, receive.ParentSpanId);
     }
-
-    private static string Subject(NatsTestNames names, TestEvent testEvent) =>
-        string.Create(
-            CultureInfo.InvariantCulture,
-            $"{names.SubjectPrefix}.{Fnv1aOracle.Partition(testEvent.PartitionKey, DefaultPartitionCount)}.{testEvent.Organization}.{testEvent.StreamNamespace}.{testEvent.Subject}");
 }

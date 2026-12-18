@@ -3,7 +3,6 @@
 
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.EndToEnd;
 
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
@@ -18,7 +17,6 @@ using Xunit;
 public sealed class ForeignPublisherTests
 {
     private const int Timeout = 60_000;
-    private const int DefaultPartitionCount = 32;
     private const string Data = "{\"orderId\":\"order-1\",\"total\":42.5}";
 
     private readonly NatsContainerFixture _nats;
@@ -62,7 +60,7 @@ public sealed class ForeignPublisherTests
         };
 
         var ack = await jetStream.PublishAsync(
-            Subject(cluster.Names, expected),
+            cluster.Names.SubjectOf(expected),
             Encoding.UTF8.GetBytes(Data),
             headers: headers,
             cancellationToken: cancellationToken);
@@ -115,7 +113,7 @@ public sealed class ForeignPublisherTests
         };
 
         var ack = await jetStream.PublishAsync(
-            Subject(cluster.Names, expected),
+            cluster.Names.SubjectOf(expected),
             Encoding.UTF8.GetBytes(body),
             headers: headers,
             cancellationToken: cancellationToken);
@@ -130,9 +128,4 @@ public sealed class ForeignPublisherTests
         Assert.Equal(expected.Organization, received["organization"]);
         Assert.Equal(Data, JsonSerializer.Serialize(Assert.IsType<JsonElement>(received.Data)));
     }
-
-    private static string Subject(NatsTestNames names, TestEvent testEvent) =>
-        string.Create(
-            CultureInfo.InvariantCulture,
-            $"{names.SubjectPrefix}.{Fnv1aOracle.Partition(testEvent.PartitionKey, DefaultPartitionCount)}.{testEvent.Organization}.{testEvent.StreamNamespace}.{testEvent.Subject}");
 }

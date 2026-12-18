@@ -4,6 +4,7 @@
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests;
 
 using System.Globalization;
+using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
 using Xunit;
 
 /// <summary>
@@ -48,5 +49,21 @@ internal sealed class NatsTestNames
             ?? throw new InvalidOperationException("The names can only be created while a test runs.");
 
         return new(Fnv1aOracle.Hash(test.UniqueID).ToString("x8", CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// Gets the subject the provider stores an event on: <c>{prefix}.{partition}.{organization}.{event type}.{subject}</c>,
+    /// where the partition is computed with <see cref="Fnv1aOracle"/>.
+    /// </summary>
+    /// <param name="testEvent">The event.</param>
+    /// <param name="partitionCount">The number of partitions; the provider's default is 32.</param>
+    /// <returns>The subject.</returns>
+    public string SubjectOf(TestEvent testEvent, int partitionCount = 32)
+    {
+        ArgumentNullException.ThrowIfNull(testEvent);
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{SubjectPrefix}.{Fnv1aOracle.Partition(testEvent.PartitionKey, partitionCount)}.{testEvent.Organization}.{testEvent.StreamNamespace}.{testEvent.Subject}");
     }
 }
