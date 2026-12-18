@@ -22,6 +22,7 @@ public class CloudEventEnvelopeValidatorTests
     private const string PartitionKey = "partitionkey";
     private const string Organization = "organization";
     private const string TraceParent = "traceparent";
+    private const string CorrelationId = "correlationid";
 
     /// <summary>
     /// Gets every attribute the validator requires by default, in the order it reports them.
@@ -131,6 +132,20 @@ public class CloudEventEnvelopeValidatorTests
         "00-4bf92f3577b34da6a3ce929d0e0e473g-00f067aa0ba902b7-01",
         "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-",
         " 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    ];
+
+    /// <summary>
+    /// Gets <c>correlationid</c> values in different formats. The edge decides the format, so the validator accepts
+    /// any non-blank string, including one that isn't a W3C <c>traceparent</c>.
+    /// </summary>
+    /// <returns>The values.</returns>
+    public static TheoryData<string> CorrelationIds() =>
+    [
+        "req-7f3a",
+        "0b6f3c1e-2d4a-4f8e-9c7b-5a1d2e3f4a5b",
+        "01JFQ0ZB7G8T3V5X9K2M4N6P8R",
+        "42",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
     ];
 
     /// <summary>
@@ -463,6 +478,117 @@ public class CloudEventEnvelopeValidatorTests
         var validator = new CloudEventEnvelopeValidator();
 
         Assert.Throws<ArgumentNullException>("cloudEvent", () => validator.Validate(null!));
+    }
+
+    /// <summary>
+    /// An event with a <c>correlationid</c> is valid, whatever the id's format.
+    /// </summary>
+    /// <param name="correlationId">The <c>correlationid</c>.</param>
+    [Theory]
+    [MemberData(nameof(CorrelationIds))]
+    public void CorrelationIdIsValid(string correlationId)
+    {
+        var validator = new CloudEventEnvelopeValidator();
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[CorrelationId] = correlationId;
+
+        var result = validator.Validate(cloudEvent);
+
+        Assert.True(result.IsValid);
+    }
+
+    /// <summary>
+    /// <c>correlationid</c> is optional: an event without it is valid, whether <c>traceparent</c> is required or not.
+    /// </summary>
+    /// <param name="requireTraceParent">Whether <c>traceparent</c> is required.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingCorrelationIdIsValid(bool requireTraceParent)
+    {
+        var validator = new CloudEventEnvelopeValidator(requireTraceParent);
+        var cloudEvent = CreateCompleteEvent();
+
+        var result = validator.Validate(cloudEvent);
+
+        Assert.Null(cloudEvent[CorrelationId]);
+        Assert.True(result.IsValid);
+    }
+
+    /// <summary>
+    /// A <c>correlationid</c> that is set to an empty or whitespace-only string is reported as empty.
+    /// </summary>
+    /// <param name="value">The blank value.</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData("  ")]
+    public void BlankCorrelationIdIsReported(string value)
+    {
+        var validator = new CloudEventEnvelopeValidator();
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[CorrelationId] = value;
+
+        var result = validator.Validate(cloudEvent);
+
+        var violation = Assert.Single(result.Violations);
+        Assert.Equal(new CloudEventEnvelopeViolation(CorrelationId, CloudEventEnvelopeViolationKind.Empty), violation);
+    }
+
+    /// <summary>
+    /// A <c>correlationid</c> that isn't a string is reported as the wrong type.
+    /// </summary>
+    [Fact]
+    public void CorrelationIdWithWrongTypeIsReported()
+    {
+        var validator = new CloudEventEnvelopeValidator();
+        var extension = CloudEventAttribute.CreateExtension(CorrelationId, CloudEventAttributeType.Integer);
+        var cloudEvent = CreateCompleteEvent([extension]);
+        cloudEvent[extension] = 6;
+
+        var result = validator.Validate(cloudEvent);
+
+        var violation = Assert.Single(result.Violations);
+        Assert.Equal(new CloudEventEnvelopeViolation(CorrelationId, CloudEventEnvelopeViolationKind.WrongType), violation);
+    }
+
+    /// <summary>
+    /// When <c>traceparent</c> isn't required, a <c>correlationid</c> that is set is still checked.
+    /// </summary>
+    [Fact]
+    public void CorrelationIdIsCheckedWhenTraceParentIsNotRequired()
+    {
+        var validator = new CloudEventEnvelopeValidator(requireTraceParent: false);
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[TraceParent] = null;
+        cloudEvent[CorrelationId] = " ";
+
+        var result = validator.Validate(cloudEvent);
+
+        var violation = Assert.Single(result.Violations);
+        Assert.Equal(new CloudEventEnvelopeViolation(CorrelationId, CloudEventEnvelopeViolationKind.Empty), violation);
+    }
+
+    /// <summary>
+    /// A <c>correlationid</c> violation is reported after a <c>traceparent</c> violation, in the validator's fixed
+    /// order.
+    /// </summary>
+    [Fact]
+    public void CorrelationIdViolationIsReportedAfterTraceParent()
+    {
+        var validator = new CloudEventEnvelopeValidator();
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[TraceParent] = "42";
+        cloudEvent[CorrelationId] = " ";
+
+        var result = validator.Validate(cloudEvent);
+
+        Assert.Equal(
+            [
+                new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat),
+                new CloudEventEnvelopeViolation(CorrelationId, CloudEventEnvelopeViolationKind.Empty),
+            ],
+            result.Violations);
     }
 
     private static CloudEvent CreateCompleteEvent(IEnumerable<CloudEventAttribute>? extensionAttributes = null)

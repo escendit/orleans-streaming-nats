@@ -13,13 +13,18 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// <remarks>
 /// <para>
 /// The validator checks, in this order: <c>id</c>, <c>source</c>, <c>type</c>, <c>time</c>, <c>datacontenttype</c>,
-/// <c>dataschema</c>, <c>subject</c>, and the extensions <c>partitionkey</c>, <c>organization</c>, and
-/// <c>traceparent</c>. <c>traceparent</c> may be missing only when <see cref="RequireTraceParent"/> is
-/// <see langword="false"/>; if it's set, it's always checked.
+/// <c>dataschema</c>, <c>subject</c>, and the extensions <c>partitionkey</c>, <c>organization</c>,
+/// <c>traceparent</c>, and <c>correlationid</c>. <c>traceparent</c> may be missing only when
+/// <see cref="RequireTraceParent"/> is <see langword="false"/>; if it's set, it's always checked.
 /// </para>
 /// <para>
-/// Every attribute must be set. The string attributes must not be empty or whitespace only, and the extensions must
-/// be strings. The CloudEvents SDK already keeps <c>source</c>, <c>dataschema</c>, and <c>datacontenttype</c>
+/// <c>correlationid</c> is optional: an event without it is valid, and the validator checks it only when it's set.
+/// It has no format rule, because the edge decides the format: any non-blank string is valid, including an id that
+/// isn't a W3C <c>traceparent</c>. See <see cref="CloudEventAttributes.CorrelationId"/>.
+/// </para>
+/// <para>
+/// Every other attribute must be set. The string attributes must not be empty or whitespace only, and the extensions
+/// must be strings. The CloudEvents SDK already keeps <c>source</c>, <c>dataschema</c>, and <c>datacontenttype</c>
 /// non-empty and gives the core attributes their types, so for those the validator only checks that they're set.
 /// <c>specversion</c> isn't checked: the SDK always sets it, and 1.0 is the only version it supports.
 /// </para>
@@ -102,6 +107,8 @@ internal sealed class CloudEventEnvelopeValidator
             CheckTraceParent(cloudEvent, ref violations);
         }
 
+        CheckOptionalString(cloudEvent, CloudEventAttributes.CorrelationId, ref violations);
+
         return CloudEventEnvelopeValidationResult.FromViolations(violations);
     }
 
@@ -113,6 +120,20 @@ internal sealed class CloudEventEnvelopeValidator
         if (cloudEvent[attributeName] is null)
         {
             Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Missing);
+        }
+    }
+
+    /// <summary>
+    /// Checks an optional attribute: if it's set, it must be a non-blank string.
+    /// </summary>
+    private static void CheckOptionalString(
+        CloudEvent cloudEvent,
+        string attributeName,
+        ref List<CloudEventEnvelopeViolation>? violations)
+    {
+        if (cloudEvent[attributeName] is not null)
+        {
+            CheckString(cloudEvent, attributeName, ref violations);
         }
     }
 

@@ -38,6 +38,25 @@ internal static class CloudEventAttributes
     /// <summary>
     /// The name of the extension that holds the correlation ID of the request that caused the event.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The edge sets the correlation ID when a request enters the platform, for example from an incoming
+    /// <c>X-Correlation-Id</c> header, and every event the request causes carries it unchanged. The edge decides its
+    /// format; it's a non-blank string.
+    /// </para>
+    /// <para>
+    /// It isn't the trace ID. <see cref="TraceParent"/> holds only a W3C Trace Context <c>traceparent</c>: the edge
+    /// starts or continues a W3C trace, and a correlation ID that isn't W3C never goes into <c>traceparent</c>.
+    /// </para>
+    /// <para>
+    /// It isn't the causation ID either. <see cref="CausationId"/> names the event or command that directly caused
+    /// this event, so it changes at every step; the correlation ID stays the same along the whole chain.
+    /// </para>
+    /// <para>
+    /// It's optional. When an event doesn't have one, the provider leaves it out; it doesn't make one up or fall back
+    /// to the trace ID.
+    /// </para>
+    /// </remarks>
     internal const string CorrelationId = "correlationid";
 
     /// <summary>
