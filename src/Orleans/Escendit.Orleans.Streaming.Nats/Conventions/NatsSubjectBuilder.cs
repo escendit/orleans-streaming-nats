@@ -148,7 +148,11 @@ internal sealed class NatsSubjectBuilder
             throw new ArgumentException($"Type prefix '{typePrefix}' must end with '.'.", nameof(typePrefix));
         }
 
-        SubjectToken.ThrowIfInvalidSubject(typePrefix[..^1], nameof(typePrefix));
+        var violation = SubjectToken.GetSubjectViolation(typePrefix.AsSpan()[..^1]);
+        if (violation is not null)
+        {
+            throw new ArgumentException($"Type prefix '{typePrefix}' has a token that {violation}.", nameof(typePrefix));
+        }
     }
 
     private static string GetRequiredString(CloudEvent cloudEvent, string attributeName) =>

@@ -373,6 +373,17 @@ public class NatsSubjectBuilderTests
     }
 
     /// <summary>
+    /// The message for a type prefix with an invalid token names the whole type prefix, including its trailing
+    /// <c>.</c>.
+    /// </summary>
+    [Fact]
+    public void InvalidTypePrefixMessageNamesTheTypePrefix()
+    {
+        var exception = Assert.Throws<ArgumentException>(() => new NatsSubjectBuilder(typePrefix: "com..x."));
+        Assert.Contains("'com..x.'", exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// <see langword="null"/> prefixes throw <see cref="ArgumentNullException"/>.
     /// </summary>
     [Fact]

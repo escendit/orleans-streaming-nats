@@ -139,4 +139,34 @@ public class SubjectTokenTests
         var exception = Assert.Throws<ArgumentNullException>(() => SubjectToken.ThrowIfInvalidSubject(null, "subjectPrefix"));
         Assert.Equal("subjectPrefix", exception.ParamName);
     }
+
+    /// <summary>
+    /// A dot-separated sequence of valid tokens has no subject violation.
+    /// </summary>
+    /// <param name="value">The subject.</param>
+    [Theory]
+    [InlineData("events")]
+    [InlineData("dlq.events")]
+    [InlineData("a.b.c")]
+    public void ValidSubjectHasNoViolation(string value)
+    {
+        Assert.Null(SubjectToken.GetSubjectViolation(value));
+    }
+
+    /// <summary>
+    /// A subject with an empty or invalid token has the violation of its first invalid token.
+    /// </summary>
+    /// <param name="value">The subject.</param>
+    /// <param name="expected">The expected violation.</param>
+    [Theory]
+    [InlineData("", "is empty")]
+    [InlineData("a..b", "is empty")]
+    [InlineData("a.", "is empty")]
+    [InlineData("a.*", "contains '*'")]
+    [InlineData("a.>.", "contains '>'")]
+    [InlineData("a. b", "contains whitespace (U+0020)")]
+    public void InvalidSubjectHasViolationOfFirstInvalidToken(string value, string expected)
+    {
+        Assert.Equal(expected, SubjectToken.GetSubjectViolation(value));
+    }
 }
