@@ -131,7 +131,8 @@ dotnet run --no-cache .agents/skills/find-untested-sources/scripts/Find-Untested
   `packages.lock.json` files. CI restores in locked mode (`CI=true`) and fails on a stale lock file.
 - Lock files must not be edited by hand.
 - Don't add a dependency without a reason in the PR. Prefer well-maintained packages with a licence on the
-  dependency review allow-list (see [CI](#ci)).
+  dependency review allow-list (see [CI](#ci)). The allow-list is for code; unaltered CI and build tools follow the
+  tool exemption there.
 
 ## Test-first workflow
 
@@ -461,6 +462,14 @@ scanning, and the job fails if any alert is high or critical (security severity 
   management or transitive packages.
 - **Review dependencies** (pull requests): fails on any new dependency with a known vulnerability, or on a license
   outside the allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC.
+  - The allow-list applies to **code**: the library, the tests, and every package they reference or ship.
+  - **Tools** are exempt when we run them unaltered in CI or the build, and they aren't referenced by or shipped with
+    the software: GitHub Actions and the .NET tools in `.config/dotnet-tools.json`. They may use another open-source
+    licence, such as LGPL-3.0. We don't modify or redistribute them, so the licence puts no obligations on our code.
+  - An exempt action gets its own `allow-dependencies-licenses` entry (a purl without a version) with a comment in
+    `dependency-review.yml`. Never widen `allow-licenses` for a tool. Today's exemptions:
+    `SonarSource/sonarqube-auth-action` (LGPL-3.0). `dotnet-sonarscanner` (LGPL-3.0) is a .NET tool, which the
+    dependency graph doesn't list.
 
 `.github/workflows/conventional-commits.yml` runs on pull requests (opened, edited, synchronized, reopened) and in
 the merge queue. It checks the rules in *Commit messages* with `scripts/check-commit-message.sh --strict`. It has
