@@ -1,0 +1,51 @@
+#nullable enable
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.AckWait.get -> System.TimeSpan
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.AckWait.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.AdditionalFilter.get -> string?
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.AdditionalFilter.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.BackOff.get -> System.Collections.Generic.IReadOnlyList<System.TimeSpan>!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.BackOff.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.ConsumerPrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.ConsumerPrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DeadLetterStreamName.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DeadLetterStreamName.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DeadLetterSubjectPrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DeadLetterSubjectPrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DuplicateWindow.get -> System.TimeSpan
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DuplicateWindow.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.FetchBatchSize.get -> int
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.FetchBatchSize.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.MaxAckPending.get -> int
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.MaxAckPending.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.MaxDeliver.get -> int
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.MaxDeliver.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.NatsStreamOptions() -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.PartitionCount.get -> int
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.PartitionCount.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.ProvisionStreams.get -> bool
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.ProvisionStreams.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.StreamName.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.StreamName.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.SubjectPrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.SubjectPrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.TypePrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.TypePrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper
+Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper.DefaultCloudEventStreamIdMapper(string! typePrefix = "com.escendit.") -> void
+Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper.GetStreamId(CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Orleans.Runtime.StreamId
+Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper.TypePrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Mapping.ICloudEventStreamIdMapper
+Escendit.Orleans.Streaming.Nats.Mapping.ICloudEventStreamIdMapper.GetStreamId(CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Orleans.Runtime.StreamId
+Escendit.Orleans.Streaming.Nats.NatsPublishException
+Escendit.Orleans.Streaming.Nats.NatsPublishException.NatsPublishException() -> void
+Escendit.Orleans.Streaming.Nats.NatsPublishException.NatsPublishException(string? message) -> void
+Escendit.Orleans.Streaming.Nats.NatsPublishException.NatsPublishException(string? message, System.Exception? innerException) -> void
+Escendit.Orleans.Streaming.Nats.OrganizationMismatchException
+Escendit.Orleans.Streaming.Nats.OrganizationMismatchException.OrganizationMismatchException() -> void
+Escendit.Orleans.Streaming.Nats.OrganizationMismatchException.OrganizationMismatchException(string? message) -> void
+Escendit.Orleans.Streaming.Nats.OrganizationMismatchException.OrganizationMismatchException(string? message, System.Exception? innerException) -> void
+Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException
+Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException() -> void
+Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException(string? message) -> void
+Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException(string? message, System.Exception? innerException) -> void
