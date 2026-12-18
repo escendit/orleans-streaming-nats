@@ -279,6 +279,35 @@ public sealed class NatsQueueAdapterReceiverDeadLetterTests : IDisposable
         Assert.Equal(1, acknowledger.Terms);
     }
 
+    /// <summary>
+    /// When a message is delivered again beyond <see cref="NatsStreamOptions.MaxDeliver"/> while its last delivery is
+    /// still pending in Orleans, the dead-lettered message forgets that earlier delivery: a failure Orleans reports
+    /// for it later doesn't dead-letter the message a second time, and it gets no more in-progress acks.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task DeadLetteredMessageForgetsItsEarlierPendingDelivery()
+    {
+        using var receiver = await CreateInitializedReceiverAsync(new NatsStreamOptions
+        {
+            MaxDeliver = 6,
+            BackOff = [],
+            AckWait = TimeSpan.FromSeconds(60),
+        });
+        var earlier = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(BinaryMessage(41, numDelivered: 6, acknowledger: earlier));
+        var earlierToken = Tokens(await FetchAsync(receiver)).Single();
+        Consumer.Enqueue(BinaryMessage(41, numDelivered: 7));
+        await FetchAsync(receiver);
+
+        await receiver.OnDeliveryFailureAsync(earlierToken, TestContext.Current.CancellationToken);
+        _timeProvider.Advance(TimeSpan.FromSeconds(30));
+        await FetchAsync(receiver);
+
+        Assert.Single(_publisher.Published);
+        Assert.Equal(0, earlier.InProgressAcks);
+    }
+
     private static NatsStreamOptions NoBackOff(TimeSpan ackWait) => new() { BackOff = [], AckWait = ackWait };
 
     private static CloudEvent CreateEvent(ulong sequence, string type = PlacedType)

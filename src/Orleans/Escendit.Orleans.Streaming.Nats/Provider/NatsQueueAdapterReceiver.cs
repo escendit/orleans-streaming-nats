@@ -435,6 +435,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         {
             // Delivered to Orleans MaxDeliver times already: the dead-letter publish of the last delivery failed, or
             // the delivery was interrupted. The server doesn't limit the deliveries, so the provider does.
+            ForgetPending(message);
             return new(Container: null, NatsDeadLetter.DeliveryFailedReason);
         }
 
