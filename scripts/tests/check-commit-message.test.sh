@@ -38,27 +38,32 @@ message_file() {
 
 # Checks a single header the way a PR title is checked.
 run_title() {
-  run_check --title "$1"
+  local title="$1"
+  run_check --title "$title"
 }
 
 fail() {
-  echo "    $1"
+  local message="$1"
+  echo "    $message"
   echo "    exit status: $STATUS"
   printf '    output: %s\n' "${OUT//$'\n'/$'\n            '}"
   return 1
 }
 
 expect_status() {
-  [[ "$STATUS" -eq "$1" ]] || fail "expected exit status $1"
+  local expected="$1"
+  [[ "$STATUS" -eq "$expected" ]] || fail "expected exit status $expected"
 }
 
 expect_output() {
-  grep -qF -- "$1" <<< "$OUT" || fail "expected output to contain: $1"
+  local expected="$1"
+  grep -qF -- "$expected" <<< "$OUT" || fail "expected output to contain: $expected"
 }
 
 expect_no_output() {
-  if grep -qF -- "$1" <<< "$OUT"; then
-    fail "expected output not to contain: $1"
+  local unexpected="$1"
+  if grep -qF -- "$unexpected" <<< "$OUT"; then
+    fail "expected output not to contain: $unexpected"
   fi
 }
 
@@ -81,27 +86,27 @@ run_test() {
 
 # --- Valid headers -----------------------------------------------------------
 
-Given_TypeAndSummary_When_Checking_Then_Succeeds() {
+given_type_and_summary_when_checking_then_succeeds() {
   run_title "feat: add subject builder"
   expect_status 0
 }
 
-Given_TypeScopeAndSummary_When_Checking_Then_Succeeds() {
+given_type_scope_and_summary_when_checking_then_succeeds() {
   run_title "feat(streaming): add JetStream queue adapter"
   expect_status 0
 }
 
-Given_BreakingChangeMarker_When_Checking_Then_Succeeds() {
+given_breaking_change_marker_when_checking_then_succeeds() {
   run_title "fix(subjects)!: use CloudEvents id as Nats-Msg-Id"
   expect_status 0
 }
 
-Given_BreakingChangeMarkerWithoutScope_When_Checking_Then_Succeeds() {
+given_breaking_change_marker_without_scope_when_checking_then_succeeds() {
   run_title "refactor!: drop the legacy envelope"
   expect_status 0
 }
 
-Given_EveryAllowedType_When_Checking_Then_Succeeds() {
+given_every_allowed_type_when_checking_then_succeeds() {
   local type
   for type in feat fix refactor perf style test docs build ci chore revert; do
     run_title "$type: change something"
@@ -109,14 +114,14 @@ Given_EveryAllowedType_When_Checking_Then_Succeeds() {
   done
 }
 
-Given_HeaderOfExactly72Characters_When_Checking_Then_Succeeds() {
+given_header_of_exactly_72_characters_when_checking_then_succeeds() {
   local header="docs: "
   while [[ "${#header}" -lt 72 ]]; do header+="x"; done
   run_title "$header"
   expect_status 0
 }
 
-Given_MessageFileWithBodyFootersAndComments_When_Checking_Then_ChecksOnlyTheHeader() {
+given_message_file_with_body_footers_and_comments_when_checking_then_checks_only_the_header() {
   local file
   file="$(message_file <<'EOF'
 # Please enter the commit message for your changes.
@@ -139,7 +144,7 @@ EOF
 
 # --- Scopes (free-form, one lower-case kebab-case scope) ---------------------
 
-Given_ArbitraryLowerCaseScope_When_Checking_Then_Succeeds() {
+given_arbitrary_lower_case_scope_when_checking_then_succeeds() {
   local scope
   for scope in billing streaming subject-builder deps deps-dev nats2 a; do
     run_title "feat($scope): change something"
@@ -147,13 +152,13 @@ Given_ArbitraryLowerCaseScope_When_Checking_Then_Succeeds() {
   done
 }
 
-Given_EmptyScope_When_Checking_Then_Fails() {
+given_empty_scope_when_checking_then_fails() {
   run_title "feat(): add subject builder"
   expect_status 1
   expect_output "empty scope"
 }
 
-Given_UpperCaseScope_When_Checking_Then_Fails() {
+given_upper_case_scope_when_checking_then_fails() {
   local scope
   for scope in Streaming NuGet DEPS; do
     run_title "feat($scope): change something"
@@ -162,7 +167,7 @@ Given_UpperCaseScope_When_Checking_Then_Fails() {
   done
 }
 
-Given_MultipleScopes_When_Checking_Then_Fails() {
+given_multiple_scopes_when_checking_then_fails() {
   local scope
   for scope in "a,b" "a, b" "a b" "a/b" "a.b" "a_b"; do
     run_title "feat($scope): change something"
@@ -171,7 +176,7 @@ Given_MultipleScopes_When_Checking_Then_Fails() {
   done
 }
 
-Given_ScopeWithLeadingOrTrailingOrDoubleHyphen_When_Checking_Then_Fails() {
+given_scope_with_leading_or_trailing_or_double_hyphen_when_checking_then_fails() {
   local scope
   for scope in "-x" "x-" "a--b"; do
     run_title "feat($scope): change something"
@@ -180,13 +185,13 @@ Given_ScopeWithLeadingOrTrailingOrDoubleHyphen_When_Checking_Then_Fails() {
   done
 }
 
-Given_ScopeStartingWithDigit_When_Checking_Then_Fails() {
+given_scope_starting_with_digit_when_checking_then_fails() {
   run_title "feat(2fa): change something"
   expect_status 1
   expect_output "invalid scope '2fa'"
 }
 
-Given_ScopeWithSurroundingWhitespace_When_Checking_Then_Fails() {
+given_scope_with_surrounding_whitespace_when_checking_then_fails() {
   local scope
   for scope in " deps" "deps "; do
     run_title "feat($scope): change something"
@@ -195,7 +200,7 @@ Given_ScopeWithSurroundingWhitespace_When_Checking_Then_Fails() {
   done
 }
 
-Given_NonAsciiLowerCaseScope_When_Checking_Then_Fails() {
+given_non_ascii_lower_case_scope_when_checking_then_fails() {
   local scope
   for scope in "é" "straße"; do
     run_title "feat($scope): change something"
@@ -204,12 +209,12 @@ Given_NonAsciiLowerCaseScope_When_Checking_Then_Fails() {
   done
 }
 
-Given_NestedParentheses_When_Checking_Then_Fails() {
+given_nested_parentheses_when_checking_then_fails() {
   run_title "feat((x)): change something"
   expect_status 1
 }
 
-Given_InvalidScope_When_Checking_Then_ExplainsTheScopeFormat() {
+given_invalid_scope_when_checking_then_explains_the_scope_format() {
   run_title "feat(Streaming): change something"
   expect_status 1
   expect_output "lower-case"
@@ -217,26 +222,26 @@ Given_InvalidScope_When_Checking_Then_ExplainsTheScopeFormat() {
 
 # --- Invalid headers ---------------------------------------------------------
 
-Given_HeaderWithoutType_When_Checking_Then_Fails() {
+given_header_without_type_when_checking_then_fails() {
   run_title "Add subject builder"
   expect_status 1
   expect_output "not a Conventional Commits header"
 }
 
-Given_UnknownType_When_Checking_Then_FailsAndListsAllowedTypes() {
+given_unknown_type_when_checking_then_fails_and_lists_allowed_types() {
   run_title "feature: add subject builder"
   expect_status 1
   expect_output "unknown type 'feature'"
   expect_output "feat, fix, refactor"
 }
 
-Given_UppercaseType_When_Checking_Then_Fails() {
+given_uppercase_type_when_checking_then_fails() {
   run_title "Feat: add subject builder"
   expect_status 1
   expect_output "unknown type 'Feat'"
 }
 
-Given_LegacyReviewAndQaPrefixes_When_Checking_Then_Fail() {
+given_legacy_review_and_qa_prefixes_when_checking_then_fail() {
   local type
   for type in review qa; do
     run_title "$type: spell out the non-breaking space"
@@ -245,42 +250,42 @@ Given_LegacyReviewAndQaPrefixes_When_Checking_Then_Fail() {
   done
 }
 
-Given_SummaryStartingUppercase_When_Checking_Then_Fails() {
+given_summary_starting_uppercase_when_checking_then_fails() {
   run_title "feat: Add subject builder"
   expect_status 1
   expect_output "must start with a lower-case letter"
 }
 
-Given_SummaryWithTrailingPeriod_When_Checking_Then_Fails() {
+given_summary_with_trailing_period_when_checking_then_fails() {
   run_title "feat: add subject builder."
   expect_status 1
   expect_output "must not end with a period"
 }
 
-Given_NoSpaceAfterColon_When_Checking_Then_Fails() {
+given_no_space_after_colon_when_checking_then_fails() {
   run_title "feat:add subject builder"
   expect_status 1
   expect_output "not a Conventional Commits header"
 }
 
-Given_TwoSpacesAfterColon_When_Checking_Then_Fails() {
+given_two_spaces_after_colon_when_checking_then_fails() {
   run_title "feat:  add subject builder"
   expect_status 1
   expect_output "must start with a lower-case letter"
 }
 
-Given_TrailingWhitespace_When_Checking_Then_Fails() {
+given_trailing_whitespace_when_checking_then_fails() {
   run_title "feat: add subject builder "
   expect_status 1
   expect_output "trailing whitespace"
 }
 
-Given_EmptySummary_When_Checking_Then_Fails() {
+given_empty_summary_when_checking_then_fails() {
   run_title "feat: "
   expect_status 1
 }
 
-Given_HeaderOf73Characters_When_Checking_Then_Fails() {
+given_header_of_73_characters_when_checking_then_fails() {
   local header="docs: "
   while [[ "${#header}" -lt 73 ]]; do header+="x"; done
   run_title "$header"
@@ -288,13 +293,13 @@ Given_HeaderOf73Characters_When_Checking_Then_Fails() {
   expect_output "73 characters"
 }
 
-Given_EmptyTitle_When_Checking_Then_Fails() {
+given_empty_title_when_checking_then_fails() {
   run_title ""
   expect_status 1
   expect_output "empty"
 }
 
-Given_MessageFileWithOnlyComments_When_Checking_Then_Fails() {
+given_message_file_with_only_comments_when_checking_then_fails() {
   local file
   file="$(message_file <<'EOF'
 # Please enter the commit message for your changes.
@@ -307,21 +312,21 @@ EOF
   expect_output "empty"
 }
 
-Given_GitDefaultRevertMessage_When_Checking_Then_Fails() {
+given_git_default_revert_message_when_checking_then_fails() {
   run_title 'Revert "feat: add subject builder"'
   expect_status 1
 }
 
 # --- Autosquash commits ------------------------------------------------------
 
-Given_FixupCommit_When_CheckingLocally_Then_Succeeds() {
+given_fixup_commit_when_checking_locally_then_succeeds() {
   local file
   file="$(message_file <<< "fixup! feat: add subject builder")"
   run_check "$file"
   expect_status 0
 }
 
-Given_FixupCommit_When_CheckingStrictly_Then_Fails() {
+given_fixup_commit_when_checking_strictly_then_fails() {
   local file
   file="$(message_file <<< "fixup! feat: add subject builder")"
   run_check --strict "$file"
@@ -329,7 +334,7 @@ Given_FixupCommit_When_CheckingStrictly_Then_Fails() {
   expect_output "autosquash"
 }
 
-Given_SquashAndAmendCommits_When_CheckingStrictly_Then_Fails() {
+given_squash_and_amend_commits_when_checking_strictly_then_fails() {
   local prefix
   for prefix in "squash!" "amend!"; do
     run_check --strict --title "$prefix feat: add subject builder"
@@ -338,7 +343,7 @@ Given_SquashAndAmendCommits_When_CheckingStrictly_Then_Fails() {
   done
 }
 
-Given_ValidHeader_When_CheckingStrictly_Then_Succeeds() {
+given_valid_header_when_checking_strictly_then_succeeds() {
   run_check --strict --title "ci: check pull request titles"
   expect_status 0
 }
@@ -351,29 +356,29 @@ RENOVATE_DIGEST_TITLE="chore(deps): update mcr.microsoft.com/dotnet/aspnet:9.0 d
 # The shape Renovate builds from a groupName in the escendit/.github preset.
 RENOVATE_GROUP_TITLE="chore(deps): update NuGet: Microsoft.Extensions update to v10.1.0 (minor)"
 
-Given_HeaderOver72Characters_When_CheckingWithNoLengthLimit_Then_Succeeds() {
+given_header_over_72_characters_when_checking_with_no_length_limit_then_succeeds() {
   run_check --strict --no-length-limit --title "$RENOVATE_TITLE"
   expect_status 0
 }
 
-Given_RenovateDigestTitle_When_CheckingWithNoLengthLimit_Then_Succeeds() {
+given_renovate_digest_title_when_checking_with_no_length_limit_then_succeeds() {
   run_check --strict --no-length-limit --title "$RENOVATE_DIGEST_TITLE"
   expect_status 0
 }
 
-Given_OrgPresetGroupTitle_When_CheckingWithNoLengthLimit_Then_Succeeds() {
+given_org_preset_group_title_when_checking_with_no_length_limit_then_succeeds() {
   [[ "${#RENOVATE_GROUP_TITLE}" -gt 72 ]] || fail "the group title is not over 72 characters"
   run_check --strict --no-length-limit --title "$RENOVATE_GROUP_TITLE"
   expect_status 0
 }
 
-Given_HeaderOver72Characters_When_CheckingWithoutNoLengthLimit_Then_Fails() {
+given_header_over_72_characters_when_checking_without_no_length_limit_then_fails() {
   run_check --strict --title "$RENOVATE_TITLE"
   expect_status 1
   expect_output "${#RENOVATE_TITLE} characters"
 }
 
-Given_InvalidLongHeader_When_CheckingWithNoLengthLimit_Then_StillFails() {
+given_invalid_long_header_when_checking_with_no_length_limit_then_still_fails() {
   local tail="update dependency microsoft.extensions.ai.abstractions to v9.10.0"
   local headers=(
     "feature(deps): $tail"
@@ -400,13 +405,13 @@ Given_InvalidLongHeader_When_CheckingWithNoLengthLimit_Then_StillFails() {
   done
 }
 
-Given_FixupCommit_When_CheckingStrictlyWithNoLengthLimit_Then_Fails() {
+given_fixup_commit_when_checking_strictly_with_no_length_limit_then_fails() {
   run_check --strict --no-length-limit --title "fixup! $RENOVATE_TITLE"
   expect_status 1
   expect_output "autosquash"
 }
 
-Given_MessageFileWithLongHeader_When_CheckingWithNoLengthLimit_Then_Succeeds() {
+given_message_file_with_long_header_when_checking_with_no_length_limit_then_succeeds() {
   local file
   file="$(message_file <<EOF
 $RENOVATE_TITLE
@@ -418,38 +423,38 @@ EOF
   expect_status 0
 }
 
-Given_NoLengthLimitBeforeStrict_When_Checking_Then_Succeeds() {
+given_no_length_limit_before_strict_when_checking_then_succeeds() {
   run_check --no-length-limit --strict --title "$RENOVATE_TITLE"
   expect_status 0
 }
 
 # --- Usage -------------------------------------------------------------------
 
-Given_NoArguments_When_Running_Then_PrintsUsage() {
+given_no_arguments_when_running_then_prints_usage() {
   run_check
   expect_status 2
   expect_output "Usage:"
 }
 
-Given_UnknownOption_When_Running_Then_PrintsUsage() {
+given_unknown_option_when_running_then_prints_usage() {
   run_check --bogus
   expect_status 2
   expect_output "Usage:"
 }
 
-Given_TitleWithoutValue_When_Running_Then_PrintsUsage() {
+given_title_without_value_when_running_then_prints_usage() {
   run_check --title
   expect_status 2
   expect_output "Usage:"
 }
 
-Given_MissingMessageFile_When_Running_Then_FailsWithUsageError() {
+given_missing_message_file_when_running_then_fails_with_usage_error() {
   run_check "$WORK/does-not-exist"
   expect_status 2
   expect_output "not found"
 }
 
-Given_ListOption_When_Running_Then_PrintsOnlyTypes() {
+given_list_option_when_running_then_prints_only_types() {
   run_check --list
   expect_status 0
   expect_output "type feat"
@@ -463,7 +468,8 @@ Given_ListOption_When_Running_Then_PrintsOnlyTypes() {
 # row starts with "| $1 |" inside AGENTS.md -> "Git & PR workflow". Tables may
 # be indented under a list item.
 agents_table_values() {
-  awk -v header="| $1 |" '
+  local column="$1"
+  awk -v header="| $column |" '
     /^## / { in_section = ($0 == "## Git & PR workflow") }
     !in_section { next }
     { line = $0; sub(/^[ \t]+/, "", line) }
@@ -473,7 +479,7 @@ agents_table_values() {
   ' "$REPO_ROOT/AGENTS.md"
 }
 
-Given_AgentsMd_When_ListingTypes_Then_MatchesTheChecker() {
+given_agents_md_when_listing_types_then_matches_the_checker() {
   local documented checked
   documented="$(agents_table_values Type)"
   run_check --list
@@ -485,55 +491,55 @@ Given_AgentsMd_When_ListingTypes_Then_MatchesTheChecker() {
 }
 
 tests=(
-  Given_TypeAndSummary_When_Checking_Then_Succeeds
-  Given_TypeScopeAndSummary_When_Checking_Then_Succeeds
-  Given_BreakingChangeMarker_When_Checking_Then_Succeeds
-  Given_BreakingChangeMarkerWithoutScope_When_Checking_Then_Succeeds
-  Given_EveryAllowedType_When_Checking_Then_Succeeds
-  Given_HeaderOfExactly72Characters_When_Checking_Then_Succeeds
-  Given_MessageFileWithBodyFootersAndComments_When_Checking_Then_ChecksOnlyTheHeader
-  Given_ArbitraryLowerCaseScope_When_Checking_Then_Succeeds
-  Given_EmptyScope_When_Checking_Then_Fails
-  Given_UpperCaseScope_When_Checking_Then_Fails
-  Given_MultipleScopes_When_Checking_Then_Fails
-  Given_ScopeWithLeadingOrTrailingOrDoubleHyphen_When_Checking_Then_Fails
-  Given_ScopeStartingWithDigit_When_Checking_Then_Fails
-  Given_ScopeWithSurroundingWhitespace_When_Checking_Then_Fails
-  Given_NonAsciiLowerCaseScope_When_Checking_Then_Fails
-  Given_NestedParentheses_When_Checking_Then_Fails
-  Given_InvalidScope_When_Checking_Then_ExplainsTheScopeFormat
-  Given_HeaderWithoutType_When_Checking_Then_Fails
-  Given_UnknownType_When_Checking_Then_FailsAndListsAllowedTypes
-  Given_UppercaseType_When_Checking_Then_Fails
-  Given_LegacyReviewAndQaPrefixes_When_Checking_Then_Fail
-  Given_SummaryStartingUppercase_When_Checking_Then_Fails
-  Given_SummaryWithTrailingPeriod_When_Checking_Then_Fails
-  Given_NoSpaceAfterColon_When_Checking_Then_Fails
-  Given_TwoSpacesAfterColon_When_Checking_Then_Fails
-  Given_TrailingWhitespace_When_Checking_Then_Fails
-  Given_EmptySummary_When_Checking_Then_Fails
-  Given_HeaderOf73Characters_When_Checking_Then_Fails
-  Given_EmptyTitle_When_Checking_Then_Fails
-  Given_MessageFileWithOnlyComments_When_Checking_Then_Fails
-  Given_GitDefaultRevertMessage_When_Checking_Then_Fails
-  Given_FixupCommit_When_CheckingLocally_Then_Succeeds
-  Given_FixupCommit_When_CheckingStrictly_Then_Fails
-  Given_SquashAndAmendCommits_When_CheckingStrictly_Then_Fails
-  Given_ValidHeader_When_CheckingStrictly_Then_Succeeds
-  Given_HeaderOver72Characters_When_CheckingWithNoLengthLimit_Then_Succeeds
-  Given_RenovateDigestTitle_When_CheckingWithNoLengthLimit_Then_Succeeds
-  Given_OrgPresetGroupTitle_When_CheckingWithNoLengthLimit_Then_Succeeds
-  Given_HeaderOver72Characters_When_CheckingWithoutNoLengthLimit_Then_Fails
-  Given_InvalidLongHeader_When_CheckingWithNoLengthLimit_Then_StillFails
-  Given_FixupCommit_When_CheckingStrictlyWithNoLengthLimit_Then_Fails
-  Given_MessageFileWithLongHeader_When_CheckingWithNoLengthLimit_Then_Succeeds
-  Given_NoLengthLimitBeforeStrict_When_Checking_Then_Succeeds
-  Given_NoArguments_When_Running_Then_PrintsUsage
-  Given_UnknownOption_When_Running_Then_PrintsUsage
-  Given_TitleWithoutValue_When_Running_Then_PrintsUsage
-  Given_MissingMessageFile_When_Running_Then_FailsWithUsageError
-  Given_ListOption_When_Running_Then_PrintsOnlyTypes
-  Given_AgentsMd_When_ListingTypes_Then_MatchesTheChecker
+  given_type_and_summary_when_checking_then_succeeds
+  given_type_scope_and_summary_when_checking_then_succeeds
+  given_breaking_change_marker_when_checking_then_succeeds
+  given_breaking_change_marker_without_scope_when_checking_then_succeeds
+  given_every_allowed_type_when_checking_then_succeeds
+  given_header_of_exactly_72_characters_when_checking_then_succeeds
+  given_message_file_with_body_footers_and_comments_when_checking_then_checks_only_the_header
+  given_arbitrary_lower_case_scope_when_checking_then_succeeds
+  given_empty_scope_when_checking_then_fails
+  given_upper_case_scope_when_checking_then_fails
+  given_multiple_scopes_when_checking_then_fails
+  given_scope_with_leading_or_trailing_or_double_hyphen_when_checking_then_fails
+  given_scope_starting_with_digit_when_checking_then_fails
+  given_scope_with_surrounding_whitespace_when_checking_then_fails
+  given_non_ascii_lower_case_scope_when_checking_then_fails
+  given_nested_parentheses_when_checking_then_fails
+  given_invalid_scope_when_checking_then_explains_the_scope_format
+  given_header_without_type_when_checking_then_fails
+  given_unknown_type_when_checking_then_fails_and_lists_allowed_types
+  given_uppercase_type_when_checking_then_fails
+  given_legacy_review_and_qa_prefixes_when_checking_then_fail
+  given_summary_starting_uppercase_when_checking_then_fails
+  given_summary_with_trailing_period_when_checking_then_fails
+  given_no_space_after_colon_when_checking_then_fails
+  given_two_spaces_after_colon_when_checking_then_fails
+  given_trailing_whitespace_when_checking_then_fails
+  given_empty_summary_when_checking_then_fails
+  given_header_of_73_characters_when_checking_then_fails
+  given_empty_title_when_checking_then_fails
+  given_message_file_with_only_comments_when_checking_then_fails
+  given_git_default_revert_message_when_checking_then_fails
+  given_fixup_commit_when_checking_locally_then_succeeds
+  given_fixup_commit_when_checking_strictly_then_fails
+  given_squash_and_amend_commits_when_checking_strictly_then_fails
+  given_valid_header_when_checking_strictly_then_succeeds
+  given_header_over_72_characters_when_checking_with_no_length_limit_then_succeeds
+  given_renovate_digest_title_when_checking_with_no_length_limit_then_succeeds
+  given_org_preset_group_title_when_checking_with_no_length_limit_then_succeeds
+  given_header_over_72_characters_when_checking_without_no_length_limit_then_fails
+  given_invalid_long_header_when_checking_with_no_length_limit_then_still_fails
+  given_fixup_commit_when_checking_strictly_with_no_length_limit_then_fails
+  given_message_file_with_long_header_when_checking_with_no_length_limit_then_succeeds
+  given_no_length_limit_before_strict_when_checking_then_succeeds
+  given_no_arguments_when_running_then_prints_usage
+  given_unknown_option_when_running_then_prints_usage
+  given_title_without_value_when_running_then_prints_usage
+  given_missing_message_file_when_running_then_fails_with_usage_error
+  given_list_option_when_running_then_prints_only_types
+  given_agents_md_when_listing_types_then_matches_the_checker
 )
 
 for t in "${tests[@]}"; do
