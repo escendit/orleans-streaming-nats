@@ -101,14 +101,16 @@ Workflow rules:
 
 ## Secrets
 
-Betterleaks runs in CI and as a [pre-commit](https://pre-commit.com) hook (`.pre-commit-config.yaml`). Install the hook
+Betterleaks runs in CI and as a [pre-commit](https://pre-commit.com) hook (`.pre-commit-config.yaml`). Install the hooks
 once per clone:
 
 ```sh
-pre-commit install
+pre-commit install    # installs the pre-commit (Betterleaks) and commit-msg (Conventional Commits) hooks
 ```
 
-After that, every commit scans the staged diff and is rejected if it contains a secret. To scan by hand:
+After that, every commit scans the staged diff and is rejected if it contains a secret, or if its message doesn't
+follow *Commit messages*. If you installed the hooks before the commit-msg hook existed, run `pre-commit install`
+again. To scan by hand:
 
 ```sh
 pre-commit run betterleaks                                # staged changes
