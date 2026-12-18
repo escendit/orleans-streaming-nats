@@ -19,7 +19,7 @@ using Xunit;
 /// <summary>
 /// Tests for the publish path of <see cref="NatsQueueAdapter"/>.
 /// </summary>
-public class NatsQueueAdapterTests
+public sealed class NatsQueueAdapterTests : IDisposable
 {
     private const string ProviderName = "nats";
     private const string EventId = "evt-0001";
@@ -43,6 +43,15 @@ public class NatsQueueAdapterTests
 
     private readonly FakeNatsJetStreamPublisher _publisher = new();
     private readonly FakeLogger<NatsQueueAdapter> _logger = new();
+    private readonly FakeLogger<NatsQueueAdapterReceiver> _receiverLogger = new();
+    private readonly FakeNatsJetStreamConsumerClient _consumerClient = new();
+    private readonly NatsPartitionQueueMapper _queueMapper = new(ProviderName, NatsStreamOptions.DefaultPartitionCount);
+    private readonly FakeLoggerFactory _loggerFactory = new();
+
+    /// <summary>
+    /// Disposes the fake logger factory.
+    /// </summary>
+    public void Dispose() => _loggerFactory.Dispose();
 
     /// <summary>
     /// A batch with an item that isn't a CloudEvent is rejected as a whole: not even the valid item before it is
@@ -493,14 +502,32 @@ public class NatsQueueAdapterTests
     }
 
     /// <summary>
-    /// Receivers aren't supported yet.
+    /// The receiver of a queue consumes the partition of the queue, with the consumer client of the adapter.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CreateReceiverReturnsReceiverForQueuePartition()
+    {
+        var adapter = CreateAdapter(new NatsStreamOptions { ConsumerPrefix = "domain-server" });
+        var queue = _queueMapper.GetAllQueues().ElementAt(6);
+
+        using var receiver = Assert.IsType<NatsQueueAdapterReceiver>(adapter.CreateReceiver(queue));
+        await receiver.Initialize(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var created = Assert.Single(_consumerClient.Created);
+        Assert.Equal("domain-server-6", created.Config.Name);
+        Assert.Equal("events.6.>", created.Config.FilterSubject);
+    }
+
+    /// <summary>
+    /// A queue that isn't one of the provider's queues has no receiver.
     /// </summary>
     [Fact]
-    public void CreateReceiverIsNotSupportedYet()
+    public void CreateReceiverForUnknownQueueThrows()
     {
         var adapter = CreateAdapter();
 
-        Assert.Throws<NotSupportedException>(() => adapter.CreateReceiver(QueueId.GetQueueId(ProviderName, 0, 0)));
+        Assert.Throws<ArgumentException>(() => adapter.CreateReceiver(QueueId.GetQueueId("other", 6, 0)));
     }
 
     private static CloudEvent CreateEvent(
@@ -539,15 +566,21 @@ public class NatsQueueAdapterTests
     private NatsQueueAdapter CreateAdapter(
         NatsStreamOptions? options = null,
         ICloudEventStreamIdMapper? streamIdMapper = null,
-        CancellationToken? lifetimeToken = null) =>
-        new(
+        CancellationToken? lifetimeToken = null)
+    {
+        var context = new NatsStreamProviderContext(
             ProviderName,
             options ?? new NatsStreamOptions(),
-            _publisher,
             streamIdMapper ?? new DefaultCloudEventStreamIdMapper(),
             new NatsCloudEventFormatter(),
-            _logger,
+            new FakeTimeProvider(),
+            _loggerFactory.Add(_logger).Add(_receiverLogger));
+        return new(
+            context,
+            _publisher,
+            new NatsQueueAdapterReceiverFactory(context, _queueMapper, _consumerClient),
             lifetimeToken ?? TestContext.Current.CancellationToken);
+    }
 
     /// <summary>
     /// A custom mapper that maps every CloudEvent to one stream, without checking its attributes.

@@ -15,7 +15,8 @@ using Microsoft.Extensions.Logging;
 using NATS.Client.Core;
 
 /// <summary>
-/// The queue adapter of the NATS JetStream stream provider: publishes the CloudEvents of a stream to JetStream.
+/// The queue adapter of the NATS JetStream stream provider: publishes the CloudEvents of a stream to JetStream, and
+/// creates the receiver of each queue.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -45,6 +46,11 @@ using NATS.Client.Core;
 /// Rejections are logged with the reason, the event <c>id</c>, and the stream namespace only: never the data, the
 /// organization, or the aggregate ID.
 /// </para>
+/// <para>
+/// <see cref="CreateReceiver(QueueId)"/> creates a <see cref="NatsQueueAdapterReceiver"/> for the partition of the
+/// queue with the <see cref="NatsQueueAdapterReceiverFactory"/>, which consumes it through the durable consumer of that
+/// partition.
+/// </para>
 /// </remarks>
 internal sealed partial class NatsQueueAdapter : IQueueAdapter
 {
@@ -55,44 +61,38 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     private readonly NatsSubjectBuilder _subjectBuilder;
     private readonly CloudEventEnvelopeValidator _validator = new(requireTraceParent: false);
     private readonly ILogger<NatsQueueAdapter> _logger;
+    private readonly NatsQueueAdapterReceiverFactory _receiverFactory;
     private readonly CancellationToken _lifetimeToken;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NatsQueueAdapter"/> class.
     /// </summary>
-    /// <param name="name">The provider name.</param>
-    /// <param name="options">The provider options, already validated.</param>
+    /// <param name="context">The provider-wide services: the name, the options, the mapper, the formatter, and the
+    /// logger factory.</param>
     /// <param name="publisher">The JetStream publisher.</param>
-    /// <param name="streamIdMapper">The mapper from CloudEvents to streams.</param>
-    /// <param name="formatter">The CloudEvent formatter.</param>
-    /// <param name="logger">The logger.</param>
+    /// <param name="receiverFactory">Creates the receiver of each queue.</param>
     /// <param name="lifetimeToken">Cancelled when the provider shuts down; passed to every publish.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or the subject options are
-    /// invalid.</exception>
+    /// <exception cref="ArgumentException">The subject options are invalid.</exception>
     public NatsQueueAdapter(
-        string name,
-        NatsStreamOptions options,
+        NatsStreamProviderContext context,
         INatsJetStreamPublisher publisher,
-        ICloudEventStreamIdMapper streamIdMapper,
-        NatsCloudEventFormatter formatter,
-        ILogger<NatsQueueAdapter> logger,
+        NatsQueueAdapterReceiverFactory receiverFactory,
         CancellationToken lifetimeToken)
     {
-        ArgumentException.ThrowIfNullOrEmpty(name);
-        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(publisher);
-        ArgumentNullException.ThrowIfNull(streamIdMapper);
-        ArgumentNullException.ThrowIfNull(formatter);
-        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(receiverFactory);
 
-        Name = name;
+        var options = context.Options;
+        Name = context.Name;
         _streamName = options.StreamName;
         _publisher = publisher;
-        _streamIdMapper = streamIdMapper;
-        _formatter = formatter;
+        _streamIdMapper = context.StreamIdMapper;
+        _formatter = context.Formatter;
         _subjectBuilder = new(options.SubjectPrefix, options.PartitionCount, options.TypePrefix);
-        _logger = logger;
+        _logger = context.LoggerFactory.CreateLogger<NatsQueueAdapter>();
+        _receiverFactory = receiverFactory;
         _lifetimeToken = lifetimeToken;
     }
 
@@ -144,9 +144,10 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     }
 
     /// <inheritdoc />
-    /// <exception cref="NotSupportedException">Always: the receiver isn't implemented yet.</exception>
+    /// <returns>A <see cref="NatsQueueAdapterReceiver"/> for the partition of the queue.</returns>
+    /// <exception cref="ArgumentException"><paramref name="queueId"/> isn't a queue of this provider.</exception>
     public IQueueAdapterReceiver CreateReceiver(QueueId queueId) =>
-        throw new NotSupportedException("The NATS stream provider doesn't support receivers yet.");
+        _receiverFactory.Create(queueId);
 
     private PreparedMessage Prepare<T>(StreamId streamId, T item, string paramName)
     {
