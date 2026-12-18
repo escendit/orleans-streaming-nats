@@ -2,7 +2,8 @@
 # Re-vendors the agent skills, agents, and plugins listed in .agents/vendor.lock.json.
 #
 # Ported from escendit/platform (scripts/sync-agent-skills.sh @ 85096da). The generated
-# notices name this repository's rules (AGENTS.md) instead of the platform's.
+# notices name this repository's rules (AGENTS.md) instead of the platform's, and the
+# SonarCloud shell conventions from AGENTS.md are applied.
 #
 # A lock entry is one of three kinds:
 #   - "skill" (the default): one skill directory, vendored to .agents/skills/<name>/.
@@ -84,6 +85,9 @@ PLUGINS="$ROOT/.agents/plugins"
 AGENTS="$ROOT/.claude/agents"
 LOCK_REL=".agents/vendor.lock.json"
 
+# The kinds of lock entry.
+readonly KIND_SKILL="skill" KIND_PLUGIN="plugin" KIND_AGENT="agent"
+
 [[ -f "$LOCK" ]] || die 2 "lock file not found: $LOCK_REL"
 jq -e '.skills | type == "array" and all(type == "object")' "$LOCK" > /dev/null 2>&1 \
   || die 2 "$LOCK_REL must be JSON with a \"skills\" array of objects"
@@ -98,12 +102,14 @@ trap cleanup EXIT
 
 # Reads field $2 of lock entry $1, or "" when it is missing or not a string.
 field() {
-  jq -r --argjson i "$1" --arg f "$2" '.skills[$i][$f] | if type == "string" then . else "" end' "$LOCK"
+  local index="$1" name="$2"
+  jq -r --argjson i "$index" --arg f "$name" '.skills[$i][$f] | if type == "string" then . else "" end' "$LOCK"
 }
 
 # Succeeds when lock entry $1 has field $2, whatever its value.
 has_field() {
-  jq -e --argjson i "$1" --arg f "$2" '.skills[$i] | has($f)' "$LOCK" > /dev/null
+  local index="$1" name="$2"
+  jq -e --argjson i "$index" --arg f "$name" '.skills[$i] | has($f)' "$LOCK" > /dev/null
 }
 
 # Succeeds when $1 is a relative path of safe segments, none of them "." or "..".
@@ -119,12 +125,14 @@ is_safe_relative_path() {
 
 # Succeeds when $1 is a safe tag or branch name.
 is_safe_ref() {
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$1" != *..* ]]
+  local ref="$1"
+  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$ref" != *..* ]]
 }
 
 # Succeeds when $1 is a valid skill, plugin, or agent name.
 is_valid_name() {
-  [[ "$1" =~ ^[a-z0-9][a-z0-9-]*$ ]]
+  local name="$1"
+  [[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]]
 }
 
 # Succeeds when $1 is one of the remaining arguments.
@@ -150,7 +158,7 @@ licenses=()
 # Pass 1: validate everything before touching the network or the working tree.
 for ((i = 0; i < count; i++)); do
   name="$(field "$i" name)"
-  kind="skill"
+  kind="$KIND_SKILL"
   if has_field "$i" kind; then kind="$(field "$i" kind)"; fi
   repository="$(field "$i" repository)"
   sha="$(field "$i" sha)"
@@ -159,7 +167,7 @@ for ((i = 0; i < count; i++)); do
   where="$LOCK_REL entry $i"
 
   is_valid_name "$name" || die 2 "$where: invalid name '$name'"
-  [[ "$kind" == "skill" || "$kind" == "plugin" || "$kind" == "agent" ]] \
+  [[ "$kind" == "$KIND_SKILL" || "$kind" == "$KIND_PLUGIN" || "$kind" == "$KIND_AGENT" ]] \
     || die 2 "$where: invalid kind '$kind' (expected skill, plugin, or agent)"
   if ! [[ "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
     || ! is_safe_relative_path "$repository"; then
@@ -177,7 +185,7 @@ for ((i = 0; i < count; i++)); do
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] \
     || die 2 "$where: invalid sha '$sha' (expected 40 lowercase hex characters)"
   is_safe_relative_path "$path" || die 2 "$where: invalid path '$path'"
-  if [[ "$kind" == "agent" && "$path" != *.agent.md ]]; then
+  if [[ "$kind" == "$KIND_AGENT" && "$path" != *.agent.md ]]; then
     die 2 "$where: agent path '$path' must end in .agent.md"
   fi
   [[ "$license" == "MIT" ]] || die 2 "$where: unsupported license '$license' (only MIT is allowed)"
@@ -236,18 +244,18 @@ write_upstream_notice() {
   local dir pin_label agent skill
   dir=".agents/skills/$name"
   pin_label="Tag"
-  if [[ "$kind" == "plugin" ]]; then dir=".agents/plugins/$name"; fi
-  if [[ "$kind" == "agent" ]]; then dir=".agents/agents/$name"; fi
+  if [[ "$kind" == "$KIND_PLUGIN" ]]; then dir=".agents/plugins/$name"; fi
+  if [[ "$kind" == "$KIND_AGENT" ]]; then dir=".agents/agents/$name"; fi
   if [[ "${pin_types[$i]}" == "ref" ]]; then pin_label="Branch"; fi
   {
     echo "# Vendored $kind: $name"
     echo
-    if [[ "$kind" == "plugin" ]]; then
+    if [[ "$kind" == "$KIND_PLUGIN" ]]; then
       echo "Do not edit the files in this directory or the generated copies listed below. They are"
       echo "unchanged copies of an upstream plugin, and \`scripts/sync-agent-skills.sh --check\` fails"
       echo "in CI when they drift. To update, change \`$LOCK_REL\` and run"
       echo "\`scripts/sync-agent-skills.sh\`. This file is generated."
-    elif [[ "$kind" == "agent" ]]; then
+    elif [[ "$kind" == "$KIND_AGENT" ]]; then
       echo "Do not edit the files in this directory. \`$name.agent.md\` is an unchanged copy of an"
       echo "upstream agent, and \`scripts/sync-agent-skills.sh --check\` fails in CI when it drifts. To"
       echo "update, change \`$LOCK_REL\` and run \`scripts/sync-agent-skills.sh\`. This file is"
@@ -271,7 +279,7 @@ write_upstream_notice() {
     echo "| Commit | \`$sha\` |"
     echo "| Source | https://github.com/$repository/tree/$sha/$path |"
     echo "| License | $license |"
-    if [[ "$kind" == "plugin" ]]; then
+    if [[ "$kind" == "$KIND_PLUGIN" ]]; then
       echo
       echo "## Generated copies"
       echo
@@ -319,6 +327,7 @@ listed_copies() {
   case "$type" in
     agents) sed -n "s/^| \`\.claude\/agents\/\([a-z0-9-]*\)\.md\` |.*/\1/p" "$notice" ;;
     skills) sed -n "s/^| \`\.agents\/skills\/\([a-z0-9-]*\)\/\` |.*/\1/p" "$notice" ;;
+    *) die 2 "unknown copy type '$type'" ;;
   esac
 }
 
@@ -341,7 +350,7 @@ claim_copy() {
     all_copy_agent_owners+=("$plugin")
   else
     for ((j = 0; j < count; j++)); do
-      [[ "${kinds[$j]}" != "skill" || "${names[$j]}" != "$copy" ]] \
+      [[ "${kinds[$j]}" != "$KIND_SKILL" || "${names[$j]}" != "$copy" ]] \
         || die 1 "plugin $plugin provides skill '$copy', which $LOCK_REL also vendors"
     done
     for ((j = 0; j < ${#all_copy_skills[@]}; j++)); do
@@ -355,6 +364,7 @@ claim_copy() {
 
 # Prints the "name" field of the YAML front matter of agent file $1, without quotes.
 frontmatter_name() {
+  local file="$1"
   awk '
     NR == 1 { if ($0 != "---") exit; next }
     $0 == "---" { exit }
@@ -365,7 +375,7 @@ frontmatter_name() {
       print
       exit
     }
-  ' "$1"
+  ' "$file"
 }
 
 # Downloads and stages lock entry $1 (an index into the arrays) into directory $2.
@@ -398,9 +408,9 @@ stage_entry() {
     || die 1 "$path or LICENSE not found in $repository@$sha"
 
   src="$tmp/x/$top/$path"
-  if [[ "$kind" == "skill" ]]; then
+  if [[ "$kind" == "$KIND_SKILL" ]]; then
     [[ -f "$src/SKILL.md" ]] || die 1 "$repository@$sha:$path has no SKILL.md"
-  elif [[ "$kind" == "agent" ]]; then
+  elif [[ "$kind" == "$KIND_AGENT" ]]; then
     [[ -f "$src" && ! -L "$src" ]] || die 1 "$repository@$sha:$path is not a regular file"
     upstream_name="$(frontmatter_name "$src")"
     [[ "$upstream_name" == "$name" ]] \
@@ -418,7 +428,7 @@ stage_entry() {
     || die 1 "upstream LICENSE of $repository@$sha is no longer $license; review before vendoring"
 
   mkdir -p "$dest"
-  if [[ "$kind" == "agent" ]]; then
+  if [[ "$kind" == "$KIND_AGENT" ]]; then
     cp "$src" "$dest/$name.agent.md"
   else
     cp -R "$src/." "$dest/"
@@ -427,7 +437,7 @@ stage_entry() {
 
   copy_agents=()
   copy_skills=()
-  if [[ "$kind" == "plugin" ]]; then
+  if [[ "$kind" == "$KIND_PLUGIN" ]]; then
     for file in "$dest"/agents/*.agent.md; do
       [[ -f "$file" ]] || continue
       agent="${file##*/}"
@@ -456,12 +466,13 @@ stage_entry() {
 
 # Prints the directory of lock entry $1, relative to the repository root.
 entry_dir() {
-  if [[ "${kinds[$1]}" == "plugin" ]]; then
-    echo ".agents/plugins/${names[$1]}"
-  elif [[ "${kinds[$1]}" == "agent" ]]; then
-    echo ".agents/agents/${names[$1]}"
+  local i="$1"
+  if [[ "${kinds[$i]}" == "$KIND_PLUGIN" ]]; then
+    echo ".agents/plugins/${names[$i]}"
+  elif [[ "${kinds[$i]}" == "$KIND_AGENT" ]]; then
+    echo ".agents/agents/${names[$i]}"
   else
-    echo ".agents/skills/${names[$1]}"
+    echo ".agents/skills/${names[$i]}"
   fi
 }
 
@@ -566,7 +577,7 @@ done
 for ((i = 0; i < ${#names[@]}; i++)); do
   name="${names[$i]}"
   dir="$(entry_dir "$i")"
-  if [[ "${kinds[$i]}" == "plugin" ]]; then
+  if [[ "${kinds[$i]}" == "$KIND_PLUGIN" ]]; then
     # Remove the copies this plugin generated before and doesn't generate any more.
     while IFS= read -r copy; do
       if ! contains "$copy" "${all_copy_agents[@]+"${all_copy_agents[@]}"}"; then

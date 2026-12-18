@@ -5,7 +5,7 @@
 # copied script there, so the working tree is never modified. No network access.
 #
 # Ported from escendit/platform (scripts/tests/check-skill-overlays.test.sh @ 85096da),
-# unchanged apart from this note.
+# with the SonarCloud shell conventions from AGENTS.md applied.
 #
 # Usage: scripts/tests/check-skill-overlays.test.sh [test-name...]
 set -euo pipefail
@@ -36,25 +36,29 @@ run_check() {
 
 # Replaces line $2 of overlay $1 (relative to the overlay directory) with $3.
 replace_line() {
-  local file="$ROOT/$OVERLAYS/$1" pattern="$2" replacement="$3"
-  grep -q -- "$pattern" "$file" || fail "pattern '$pattern' not found in $1"
+  local overlay="$1" pattern="$2" replacement="$3"
+  local file="$ROOT/$OVERLAYS/$overlay"
+  grep -q -- "$pattern" "$file" || fail "pattern '$pattern' not found in $overlay"
   sed "s|^$pattern.*|$replacement|" "$file" > "$file.tmp"
   mv "$file.tmp" "$file"
 }
 
 fail() {
-  echo "    $1"
+  local message="$1"
+  echo "    $message"
   echo "    exit status: $STATUS"
   printf '    output: %s\n' "${OUT//$'\n'/$'\n            '}"
   return 1
 }
 
 expect_status() {
-  [[ "$STATUS" -eq "$1" ]] || fail "expected exit status $1"
+  local expected="$1"
+  [[ "$STATUS" -eq "$expected" ]] || fail "expected exit status $expected"
 }
 
 expect_output() {
-  grep -qF -- "$1" <<< "$OUT" || fail "expected output to contain: $1"
+  local expected="$1"
+  grep -qF -- "$expected" <<< "$OUT" || fail "expected output to contain: $expected"
 }
 
 run_test() {
@@ -74,49 +78,49 @@ run_test() {
   fi
 }
 
-Given_CommittedOverlays_When_Checking_Then_Succeeds() {
+given_committed_overlays_when_checking_then_succeeds() {
   run_check
   expect_status 0
   expect_output "ok: $OVERLAYS/run-tests.md binds dotnet-test/run-tests"
   expect_output "ok: $OVERLAYS/scaffold-dotnet-test-project.md binds dotnet-test/scaffold-dotnet-test-project"
 }
 
-Given_StaleBindingRevision_When_Checking_Then_ReportsMismatch() {
+given_stale_binding_revision_when_checking_then_reports_mismatch() {
   replace_line run-tests.md 'binding-revision:' 'binding-revision: "0"'
   run_check
   expect_status 1
   expect_output "binding-revision mismatch"
 }
 
-Given_CoreForAnotherSkill_When_Checking_Then_ReportsMismatch() {
+given_core_for_another_skill_when_checking_then_reports_mismatch() {
   replace_line run-tests.md 'core:' 'core: dotnet-test/filter-syntax'
   run_check
   expect_status 1
   expect_output "core is 'dotnet-test/filter-syntax', expected 'dotnet-test/run-tests'"
 }
 
-Given_UnsupportedMode_When_Checking_Then_ReportsMode() {
+given_unsupported_mode_when_checking_then_reports_mode() {
   replace_line run-tests.md 'mode:' 'mode: replace'
   run_check
   expect_status 1
   expect_output "mode is 'replace', expected 'extend'"
 }
 
-Given_MissingFrontmatterField_When_Checking_Then_ReportsMissingField() {
+given_missing_frontmatter_field_when_checking_then_reports_missing_field() {
   replace_line run-tests.md 'mode:' ''
   run_check
   expect_status 1
   expect_output "mode is '', expected 'extend'"
 }
 
-Given_OverlayForUnknownSkill_When_Checking_Then_ReportsUnknownSkill() {
+given_overlay_for_unknown_skill_when_checking_then_reports_unknown_skill() {
   cp "$ROOT/$OVERLAYS/run-tests.md" "$ROOT/$OVERLAYS/no-such-skill.md"
   run_check
   expect_status 1
   expect_output "no-such-skill.md: dotnet-test has no skill no-such-skill"
 }
 
-Given_SkillWithoutOverlaySupport_When_Checking_Then_ReportsNoBinding() {
+given_skill_without_overlay_support_when_checking_then_reports_no_binding() {
   sed 's|^core:.*|core: dotnet-test/filter-syntax|' "$ROOT/$OVERLAYS/run-tests.md" \
     > "$ROOT/$OVERLAYS/filter-syntax.md"
   run_check
@@ -124,7 +128,7 @@ Given_SkillWithoutOverlaySupport_When_Checking_Then_ReportsNoBinding() {
   expect_output "filter-syntax.md: skill dotnet-test/filter-syntax doesn't support overlays"
 }
 
-Given_OverlayForUnknownPlugin_When_Checking_Then_ReportsUnknownPlugin() {
+given_overlay_for_unknown_plugin_when_checking_then_reports_unknown_plugin() {
   mkdir -p "$ROOT/.agents/skill-overlays/no-such-plugin"
   cp "$ROOT/$OVERLAYS/run-tests.md" "$ROOT/.agents/skill-overlays/no-such-plugin/run-tests.md"
   run_check
@@ -132,20 +136,20 @@ Given_OverlayForUnknownPlugin_When_Checking_Then_ReportsUnknownPlugin() {
   expect_output "no-such-plugin/run-tests.md: no vendored plugin no-such-plugin"
 }
 
-Given_UnknownOption_When_Running_Then_PrintsUsage() {
+given_unknown_option_when_running_then_prints_usage() {
   run_check --bogus
   expect_status 2
   expect_output "Usage:"
 }
 
-Given_OverlayOutsidePluginDirectory_When_Checking_Then_ReportsMisplacedFile() {
+given_overlay_outside_plugin_directory_when_checking_then_reports_misplaced_file() {
   cp "$ROOT/$OVERLAYS/run-tests.md" "$ROOT/.agents/skill-overlays/run-tests.md"
   run_check
   expect_status 1
   expect_output ".agents/skill-overlays/run-tests.md: not an overlay path"
 }
 
-Given_OverlayInNestedDirectory_When_Checking_Then_ReportsMisplacedFile() {
+given_overlay_in_nested_directory_when_checking_then_reports_misplaced_file() {
   mkdir -p "$ROOT/$OVERLAYS/nested"
   cp "$ROOT/$OVERLAYS/run-tests.md" "$ROOT/$OVERLAYS/nested/run-tests.md"
   run_check
@@ -153,7 +157,7 @@ Given_OverlayInNestedDirectory_When_Checking_Then_ReportsMisplacedFile() {
   expect_output "$OVERLAYS/nested/run-tests.md: not an overlay path"
 }
 
-Given_OverlayWithWrongExtension_When_Checking_Then_ReportsMisplacedFile() {
+given_overlay_with_wrong_extension_when_checking_then_reports_misplaced_file() {
   mv "$ROOT/$OVERLAYS/run-tests.md" "$ROOT/$OVERLAYS/run-tests.MD"
   run_check
   expect_status 1
@@ -161,18 +165,18 @@ Given_OverlayWithWrongExtension_When_Checking_Then_ReportsMisplacedFile() {
 }
 
 tests=(
-  Given_CommittedOverlays_When_Checking_Then_Succeeds
-  Given_StaleBindingRevision_When_Checking_Then_ReportsMismatch
-  Given_CoreForAnotherSkill_When_Checking_Then_ReportsMismatch
-  Given_UnsupportedMode_When_Checking_Then_ReportsMode
-  Given_MissingFrontmatterField_When_Checking_Then_ReportsMissingField
-  Given_OverlayForUnknownSkill_When_Checking_Then_ReportsUnknownSkill
-  Given_SkillWithoutOverlaySupport_When_Checking_Then_ReportsNoBinding
-  Given_OverlayForUnknownPlugin_When_Checking_Then_ReportsUnknownPlugin
-  Given_UnknownOption_When_Running_Then_PrintsUsage
-  Given_OverlayOutsidePluginDirectory_When_Checking_Then_ReportsMisplacedFile
-  Given_OverlayInNestedDirectory_When_Checking_Then_ReportsMisplacedFile
-  Given_OverlayWithWrongExtension_When_Checking_Then_ReportsMisplacedFile
+  given_committed_overlays_when_checking_then_succeeds
+  given_stale_binding_revision_when_checking_then_reports_mismatch
+  given_core_for_another_skill_when_checking_then_reports_mismatch
+  given_unsupported_mode_when_checking_then_reports_mode
+  given_missing_frontmatter_field_when_checking_then_reports_missing_field
+  given_overlay_for_unknown_skill_when_checking_then_reports_unknown_skill
+  given_skill_without_overlay_support_when_checking_then_reports_no_binding
+  given_overlay_for_unknown_plugin_when_checking_then_reports_unknown_plugin
+  given_unknown_option_when_running_then_prints_usage
+  given_overlay_outside_plugin_directory_when_checking_then_reports_misplaced_file
+  given_overlay_in_nested_directory_when_checking_then_reports_misplaced_file
+  given_overlay_with_wrong_extension_when_checking_then_reports_misplaced_file
 )
 
 if [[ $# -gt 0 ]]; then

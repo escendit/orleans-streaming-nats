@@ -2,8 +2,8 @@
 # Checks the repository overlays in .agents/skill-overlays/<plugin>/<skill>.md against
 # the vendored plugins in .agents/plugins/.
 #
-# Ported from escendit/platform (scripts/check-skill-overlays.sh @ 85096da), unchanged
-# apart from this note.
+# Ported from escendit/platform (scripts/check-skill-overlays.sh @ 85096da), with the
+# SonarCloud shell conventions from AGENTS.md applied.
 #
 # A vendored skill applies an overlay only when the overlay's frontmatter declares
 #   core: <plugin>/<skill>
@@ -52,7 +52,8 @@ PLUGINS="$ROOT/.agents/plugins"
 # Prints the YAML frontmatter of file $1: the lines between the opening and the
 # closing "---". Prints nothing when the file doesn't start with "---".
 frontmatter() {
-  awk 'NR == 1 && $0 != "---" { exit } NR == 1 { next } $0 == "---" { exit } { print }' "$1"
+  local file="$1"
+  awk 'NR == 1 && $0 != "---" { exit } NR == 1 { next } $0 == "---" { exit } { print }' "$file"
 }
 
 # Prints the scalar value of key $2 in the frontmatter of file $1, without quotes.

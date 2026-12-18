@@ -7,7 +7,8 @@
 #
 # Ported from escendit/platform (scripts/tests/sync-agent-skills.test.sh @ 85096da). The
 # hand-written agent the tests protect is csharp-developer, because this repository has no
-# dotnet-build agent.
+# dotnet-build agent. Test names and helpers follow the SonarCloud shell conventions in
+# AGENTS.md.
 #
 # Usage: scripts/tests/sync-agent-skills.test.sh [test-name...]
 set -euo pipefail
@@ -15,6 +16,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+# Appended to a vendored or generated file to simulate a local edit.
+TAMPERED="tampered"
 
 passed=0
 failed=0
@@ -131,18 +135,21 @@ delete_lock_field() {
 }
 
 fail() {
-  echo "    $1"
+  local message="$1"
+  echo "    $message"
   echo "    exit status: $STATUS"
   printf '    output: %s\n' "${OUT//$'\n'/$'\n            '}"
   return 1
 }
 
 expect_status() {
-  [[ "$STATUS" -eq "$1" ]] || fail "expected exit status $1"
+  local expected="$1"
+  [[ "$STATUS" -eq "$expected" ]] || fail "expected exit status $expected"
 }
 
 expect_output() {
-  grep -qF -- "$1" <<< "$OUT" || fail "expected output to contain: $1"
+  local expected="$1"
+  grep -qF -- "$expected" <<< "$OUT" || fail "expected output to contain: $expected"
 }
 
 run_test() {
@@ -166,26 +173,26 @@ run_test() {
   fi
 }
 
-Given_CommittedTree_When_Checking_Then_Succeeds() {
+given_committed_tree_when_checking_then_succeeds() {
   run_sync --check
   expect_status 0
 }
 
-Given_ModifiedVendoredFile_When_Checking_Then_ReportsDrift() {
-  echo "tampered" >> "$ROOT/.agents/skills/orleans/SKILL.md"
+given_modified_vendored_file_when_checking_then_reports_drift() {
+  echo "$TAMPERED" >> "$ROOT/.agents/skills/orleans/SKILL.md"
   run_sync --check
   expect_status 1
   expect_output "differs from upstream"
 }
 
-Given_ExtraFileInSkill_When_Checking_Then_ReportsDrift() {
+given_extra_file_in_skill_when_checking_then_reports_drift() {
   echo "extra" > "$ROOT/.agents/skills/orleans/EXTRA.md"
   run_sync --check
   expect_status 1
   expect_output "differs from upstream"
 }
 
-Given_SkillNotInLock_When_Checking_Then_ReportsOrphan() {
+given_skill_not_in_lock_when_checking_then_reports_orphan() {
   mkdir -p "$ROOT/.agents/skills/stray"
   echo "stray" > "$ROOT/.agents/skills/stray/SKILL.md"
   run_sync --check
@@ -193,21 +200,21 @@ Given_SkillNotInLock_When_Checking_Then_ReportsOrphan() {
   expect_output "not listed in"
 }
 
-Given_ShortSha_When_Syncing_Then_RejectsLockBeforeDownload() {
+given_short_sha_when_syncing_then_rejects_lock_before_download() {
   set_lock_field sha "066b68af"
   run_sync
   expect_status 2
   expect_output "invalid sha"
 }
 
-Given_UppercaseSha_When_Syncing_Then_RejectsLock() {
+given_uppercase_sha_when_syncing_then_rejects_lock() {
   set_lock_field sha "066B68AF2C22E36803622E6FD733435CBDA5D07C"
   run_sync
   expect_status 2
   expect_output "invalid sha"
 }
 
-Given_TagPointingElsewhere_When_Syncing_Then_RefusesToReplace() {
+given_tag_pointing_elsewhere_when_syncing_then_refuses_to_replace() {
   set_lock_field tag "catalog-v2026.12.5.0"
   local before
   before="$(cat "$ROOT/.agents/skills/orleans/SKILL.md")"
@@ -218,62 +225,62 @@ Given_TagPointingElsewhere_When_Syncing_Then_RefusesToReplace() {
     || fail "vendored files changed although the tag check failed"
 }
 
-Given_PathWithParentSegment_When_Syncing_Then_RejectsLock() {
+given_path_with_parent_segment_when_syncing_then_rejects_lock() {
   set_lock_field path "catalog/../../etc"
   run_sync
   expect_status 2
   expect_output "invalid path"
 }
 
-Given_AbsolutePath_When_Syncing_Then_RejectsLock() {
+given_absolute_path_when_syncing_then_rejects_lock() {
   set_lock_field path "/etc"
   run_sync
   expect_status 2
   expect_output "invalid path"
 }
 
-Given_NameWithSlash_When_Syncing_Then_RejectsLock() {
+given_name_with_slash_when_syncing_then_rejects_lock() {
   set_lock_field name "../orleans"
   run_sync
   expect_status 2
   expect_output "invalid name"
 }
 
-Given_RepositoryWithExtraSegment_When_Syncing_Then_RejectsLock() {
+given_repository_with_extra_segment_when_syncing_then_rejects_lock() {
   set_lock_field repository "managedcode/dotnet-skills/../x"
   run_sync
   expect_status 2
   expect_output "invalid repository"
 }
 
-Given_TagWithShellCharacters_When_Syncing_Then_RejectsLock() {
+given_tag_with_shell_characters_when_syncing_then_rejects_lock() {
   set_lock_field tag 'catalog;rm -rf'
   run_sync
   expect_status 2
   expect_output "invalid tag"
 }
 
-Given_MissingLockFile_When_Syncing_Then_Fails() {
+given_missing_lock_file_when_syncing_then_fails() {
   rm "$ROOT/.agents/vendor.lock.json"
   run_sync
   expect_status 2
   expect_output "lock file not found"
 }
 
-Given_NonObjectLockEntry_When_Syncing_Then_RejectsLock() {
+given_non_object_lock_entry_when_syncing_then_rejects_lock() {
   echo '{"skills": [1]}' > "$ROOT/.agents/vendor.lock.json"
   run_sync
   expect_status 2
   expect_output "must be JSON with a \"skills\" array of objects"
 }
 
-Given_UnknownOption_When_Running_Then_PrintsUsage() {
+given_unknown_option_when_running_then_prints_usage() {
   run_sync --bogus
   expect_status 2
   expect_output "Usage:"
 }
 
-Given_EmptySkillsDirectory_When_Syncing_Then_RecreatesCommittedFiles() {
+given_empty_skills_directory_when_syncing_then_recreates_committed_files() {
   rm -rf "$ROOT/.agents/skills"
   run_sync
   expect_status 0
@@ -281,7 +288,7 @@ Given_EmptySkillsDirectory_When_Syncing_Then_RecreatesCommittedFiles() {
     || fail "synced files differ from the committed files"
 }
 
-Given_SyncedSkill_When_Inspecting_Then_UpstreamNoticeRecordsPinAndLicense() {
+given_synced_skill_when_inspecting_then_upstream_notice_records_pin_and_license() {
   local notice="$REPO_ROOT/.agents/skills/orleans/UPSTREAM.md"
   [[ -f "$notice" ]] || fail "UPSTREAM.md is missing"
   grep -qF "066b68af2c22e36803622e6fd733435cbda5d07c" "$notice" || fail "UPSTREAM.md lacks the SHA"
@@ -290,28 +297,28 @@ Given_SyncedSkill_When_Inspecting_Then_UpstreamNoticeRecordsPinAndLicense() {
   grep -qF "Do not edit" "$notice" || fail "UPSTREAM.md lacks the do-not-edit warning"
 }
 
-Given_InvalidKind_When_Syncing_Then_RejectsLock() {
+given_invalid_kind_when_syncing_then_rejects_lock() {
   set_lock_field kind "bundle"
   run_sync
   expect_status 2
   expect_output "invalid kind"
 }
 
-Given_EntryWithTagAndRef_When_Syncing_Then_RejectsLock() {
+given_entry_with_tag_and_ref_when_syncing_then_rejects_lock() {
   set_lock_field ref "main"
   run_sync
   expect_status 2
   expect_output "exactly one of"
 }
 
-Given_EntryWithoutTagOrRef_When_Syncing_Then_RejectsLock() {
+given_entry_without_tag_or_ref_when_syncing_then_rejects_lock() {
   delete_lock_field tag
   run_sync
   expect_status 2
   expect_output "exactly one of"
 }
 
-Given_RefWithShellCharacters_When_Syncing_Then_RejectsLock() {
+given_ref_with_shell_characters_when_syncing_then_rejects_lock() {
   use_plugin_only_lock
   set_lock_field ref 'main;rm -rf'
   run_sync
@@ -319,7 +326,7 @@ Given_RefWithShellCharacters_When_Syncing_Then_RejectsLock() {
   expect_output "invalid ref"
 }
 
-Given_ShaNotReachableFromRef_When_Syncing_Then_RefusesToReplace() {
+given_sha_not_reachable_from_ref_when_syncing_then_refuses_to_replace() {
   use_plugin_only_lock "$FOREIGN_SHA"
   run_sync
   expect_status 1
@@ -329,7 +336,7 @@ Given_ShaNotReachableFromRef_When_Syncing_Then_RefusesToReplace() {
     || fail "an agent copy was written although the ref check failed"
 }
 
-Given_PluginEntry_When_Syncing_Then_VendorsPluginAndGeneratesCopies() {
+given_plugin_entry_when_syncing_then_vendors_plugin_and_generates_copies() {
   use_plugin_only_lock
   run_sync
   expect_status 0
@@ -347,14 +354,14 @@ Given_PluginEntry_When_Syncing_Then_VendorsPluginAndGeneratesCopies() {
   [[ -z "$(find "$plugin" -type f -perm /111)" ]] || fail "vendored files are executable"
 }
 
-Given_SyncedPlugin_When_Checking_Then_Succeeds() {
+given_synced_plugin_when_checking_then_succeeds() {
   use_synced_plugin
   run_sync --check
   expect_status 0
   expect_output "ok: .agents/plugins/dotnet-test matches dotnet/skills@main"
 }
 
-Given_SyncedPlugin_When_Inspecting_Then_UpstreamNoticeRecordsRefShaLicenseAndCopies() {
+given_synced_plugin_when_inspecting_then_upstream_notice_records_ref_sha_license_and_copies() {
   use_synced_plugin
   local notice="$ROOT/.agents/plugins/dotnet-test/UPSTREAM.md"
   grep -qF "$PLUGIN_SHA" "$notice" || fail "UPSTREAM.md lacks the SHA"
@@ -368,23 +375,23 @@ Given_SyncedPlugin_When_Inspecting_Then_UpstreamNoticeRecordsRefShaLicenseAndCop
     || fail "the generated skill copy lacks its do-not-edit notice"
 }
 
-Given_ModifiedPluginFile_When_Checking_Then_ReportsDrift() {
+given_modified_plugin_file_when_checking_then_reports_drift() {
   use_synced_plugin
-  echo "tampered" >> "$ROOT/.agents/plugins/dotnet-test/OVERLAYS.md"
+  echo "$TAMPERED" >> "$ROOT/.agents/plugins/dotnet-test/OVERLAYS.md"
   run_sync --check
   expect_status 1
   expect_output ".agents/plugins/dotnet-test differs from upstream"
 }
 
-Given_ModifiedGeneratedAgent_When_Checking_Then_ReportsDrift() {
+given_modified_generated_agent_when_checking_then_reports_drift() {
   use_synced_plugin
-  echo "tampered" >> "$ROOT/.claude/agents/code-testing-implementer.md"
+  echo "$TAMPERED" >> "$ROOT/.claude/agents/code-testing-implementer.md"
   run_sync --check
   expect_status 1
   expect_output ".claude/agents/code-testing-implementer.md differs from"
 }
 
-Given_MissingGeneratedAgent_When_Checking_Then_ReportsDrift() {
+given_missing_generated_agent_when_checking_then_reports_drift() {
   use_synced_plugin
   rm "$ROOT/.claude/agents/test-engineer.md"
   run_sync --check
@@ -392,15 +399,15 @@ Given_MissingGeneratedAgent_When_Checking_Then_ReportsDrift() {
   expect_output ".claude/agents/test-engineer.md is missing"
 }
 
-Given_ModifiedGeneratedSkill_When_Checking_Then_ReportsDrift() {
+given_modified_generated_skill_when_checking_then_reports_drift() {
   use_synced_plugin
-  echo "tampered" >> "$ROOT/.agents/skills/run-tests/SKILL.md"
+  echo "$TAMPERED" >> "$ROOT/.agents/skills/run-tests/SKILL.md"
   run_sync --check
   expect_status 1
   expect_output ".agents/skills/run-tests differs from"
 }
 
-Given_PluginNotInLock_When_Checking_Then_ReportsOrphan() {
+given_plugin_not_in_lock_when_checking_then_reports_orphan() {
   use_synced_plugin
   mkdir -p "$ROOT/.agents/plugins/stray"
   echo "{}" > "$ROOT/.agents/plugins/stray/plugin.json"
@@ -409,7 +416,7 @@ Given_PluginNotInLock_When_Checking_Then_ReportsOrphan() {
   expect_output ".agents/plugins/stray is not listed in"
 }
 
-Given_HandWrittenAgentWithSameName_When_Syncing_Then_RefusesToOverwrite() {
+given_hand_written_agent_with_same_name_when_syncing_then_refuses_to_overwrite() {
   use_plugin_only_lock
   echo "hand-written" > "$ROOT/.claude/agents/test-engineer.md"
   run_sync
@@ -420,7 +427,7 @@ Given_HandWrittenAgentWithSameName_When_Syncing_Then_RefusesToOverwrite() {
   [[ ! -e "$ROOT/.agents/plugins" ]] || fail "files were written although sync refused"
 }
 
-Given_HandWrittenSkillWithSameName_When_Syncing_Then_RefusesToOverwrite() {
+given_hand_written_skill_with_same_name_when_syncing_then_refuses_to_overwrite() {
   use_plugin_only_lock
   mkdir -p "$ROOT/.agents/skills/run-tests"
   echo "hand-written" > "$ROOT/.agents/skills/run-tests/SKILL.md"
@@ -431,7 +438,7 @@ Given_HandWrittenSkillWithSameName_When_Syncing_Then_RefusesToOverwrite() {
     || fail "the hand-written skill was overwritten"
 }
 
-Given_CopyNoLongerUpstream_When_Syncing_Then_RemovesStaleCopies() {
+given_copy_no_longer_upstream_when_syncing_then_removes_stale_copies() {
   use_synced_plugin
   local notice="$ROOT/.agents/plugins/dotnet-test/UPSTREAM.md"
   {
@@ -448,7 +455,7 @@ Given_CopyNoLongerUpstream_When_Syncing_Then_RemovesStaleCopies() {
   [[ -f "$ROOT/.claude/agents/csharp-developer.md" ]] || fail "a hand-written agent was removed"
 }
 
-Given_AgentEntry_When_Syncing_Then_VendorsAgentFileWithoutGeneratedCopy() {
+given_agent_entry_when_syncing_then_vendors_agent_file_without_generated_copy() {
   use_agent_only_lock
   local agents_before
   agents_before="$(find "$ROOT/.claude/agents" -mindepth 1 | sort)"
@@ -464,7 +471,7 @@ Given_AgentEntry_When_Syncing_Then_VendorsAgentFileWithoutGeneratedCopy() {
   [[ -z "$(find "$dir" -type f -perm /111)" ]] || fail "vendored files are executable"
 }
 
-Given_SyncedAgent_When_Inspecting_Then_UpstreamNoticeRecordsRefShaAndLicense() {
+given_synced_agent_when_inspecting_then_upstream_notice_records_ref_sha_and_license() {
   use_synced_agent
   local notice="$ROOT/.agents/agents/$AGENT_NAME/UPSTREAM.md"
   grep -qF "# Vendored agent: $AGENT_NAME" "$notice" || fail "UPSTREAM.md lacks the agent heading"
@@ -475,22 +482,22 @@ Given_SyncedAgent_When_Inspecting_Then_UpstreamNoticeRecordsRefShaAndLicense() {
   grep -qF "Do not edit" "$notice" || fail "UPSTREAM.md lacks the do-not-edit warning"
 }
 
-Given_SyncedAgent_When_Checking_Then_Succeeds() {
+given_synced_agent_when_checking_then_succeeds() {
   use_synced_agent
   run_sync --check
   expect_status 0
   expect_output "ok: .agents/agents/$AGENT_NAME matches dotnet/skills@main"
 }
 
-Given_ModifiedVendoredAgent_When_Checking_Then_ReportsDrift() {
+given_modified_vendored_agent_when_checking_then_reports_drift() {
   use_synced_agent
-  echo "tampered" >> "$ROOT/.agents/agents/$AGENT_NAME/$AGENT_NAME.agent.md"
+  echo "$TAMPERED" >> "$ROOT/.agents/agents/$AGENT_NAME/$AGENT_NAME.agent.md"
   run_sync --check
   expect_status 1
   expect_output ".agents/agents/$AGENT_NAME differs from upstream"
 }
 
-Given_AgentNotInLock_When_Checking_Then_ReportsOrphan() {
+given_agent_not_in_lock_when_checking_then_reports_orphan() {
   use_synced_agent
   mkdir -p "$ROOT/.agents/agents/stray"
   echo "stray" > "$ROOT/.agents/agents/stray/stray.agent.md"
@@ -499,7 +506,7 @@ Given_AgentNotInLock_When_Checking_Then_ReportsOrphan() {
   expect_output ".agents/agents/stray is not listed in"
 }
 
-Given_AgentPathNotAgentFile_When_Syncing_Then_RejectsLock() {
+given_agent_path_not_agent_file_when_syncing_then_rejects_lock() {
   use_agent_only_lock
   set_lock_field path "plugins/dotnet-diag/skills/microbenchmarking"
   run_sync
@@ -507,7 +514,7 @@ Given_AgentPathNotAgentFile_When_Syncing_Then_RejectsLock() {
   expect_output "must end in .agent.md"
 }
 
-Given_AgentNameNotMatchingUpstream_When_Syncing_Then_RefusesToVendor() {
+given_agent_name_not_matching_upstream_when_syncing_then_refuses_to_vendor() {
   use_agent_only_lock "renamed-agent"
   run_sync
   expect_status 1
@@ -516,46 +523,46 @@ Given_AgentNameNotMatchingUpstream_When_Syncing_Then_RefusesToVendor() {
 }
 
 tests=(
-  Given_CommittedTree_When_Checking_Then_Succeeds
-  Given_ModifiedVendoredFile_When_Checking_Then_ReportsDrift
-  Given_ExtraFileInSkill_When_Checking_Then_ReportsDrift
-  Given_SkillNotInLock_When_Checking_Then_ReportsOrphan
-  Given_ShortSha_When_Syncing_Then_RejectsLockBeforeDownload
-  Given_UppercaseSha_When_Syncing_Then_RejectsLock
-  Given_TagPointingElsewhere_When_Syncing_Then_RefusesToReplace
-  Given_PathWithParentSegment_When_Syncing_Then_RejectsLock
-  Given_AbsolutePath_When_Syncing_Then_RejectsLock
-  Given_NameWithSlash_When_Syncing_Then_RejectsLock
-  Given_RepositoryWithExtraSegment_When_Syncing_Then_RejectsLock
-  Given_TagWithShellCharacters_When_Syncing_Then_RejectsLock
-  Given_MissingLockFile_When_Syncing_Then_Fails
-  Given_NonObjectLockEntry_When_Syncing_Then_RejectsLock
-  Given_UnknownOption_When_Running_Then_PrintsUsage
-  Given_EmptySkillsDirectory_When_Syncing_Then_RecreatesCommittedFiles
-  Given_SyncedSkill_When_Inspecting_Then_UpstreamNoticeRecordsPinAndLicense
-  Given_InvalidKind_When_Syncing_Then_RejectsLock
-  Given_EntryWithTagAndRef_When_Syncing_Then_RejectsLock
-  Given_EntryWithoutTagOrRef_When_Syncing_Then_RejectsLock
-  Given_RefWithShellCharacters_When_Syncing_Then_RejectsLock
-  Given_ShaNotReachableFromRef_When_Syncing_Then_RefusesToReplace
-  Given_PluginEntry_When_Syncing_Then_VendorsPluginAndGeneratesCopies
-  Given_SyncedPlugin_When_Checking_Then_Succeeds
-  Given_SyncedPlugin_When_Inspecting_Then_UpstreamNoticeRecordsRefShaLicenseAndCopies
-  Given_ModifiedPluginFile_When_Checking_Then_ReportsDrift
-  Given_ModifiedGeneratedAgent_When_Checking_Then_ReportsDrift
-  Given_MissingGeneratedAgent_When_Checking_Then_ReportsDrift
-  Given_ModifiedGeneratedSkill_When_Checking_Then_ReportsDrift
-  Given_PluginNotInLock_When_Checking_Then_ReportsOrphan
-  Given_HandWrittenAgentWithSameName_When_Syncing_Then_RefusesToOverwrite
-  Given_HandWrittenSkillWithSameName_When_Syncing_Then_RefusesToOverwrite
-  Given_CopyNoLongerUpstream_When_Syncing_Then_RemovesStaleCopies
-  Given_AgentEntry_When_Syncing_Then_VendorsAgentFileWithoutGeneratedCopy
-  Given_SyncedAgent_When_Inspecting_Then_UpstreamNoticeRecordsRefShaAndLicense
-  Given_SyncedAgent_When_Checking_Then_Succeeds
-  Given_ModifiedVendoredAgent_When_Checking_Then_ReportsDrift
-  Given_AgentNotInLock_When_Checking_Then_ReportsOrphan
-  Given_AgentPathNotAgentFile_When_Syncing_Then_RejectsLock
-  Given_AgentNameNotMatchingUpstream_When_Syncing_Then_RefusesToVendor
+  given_committed_tree_when_checking_then_succeeds
+  given_modified_vendored_file_when_checking_then_reports_drift
+  given_extra_file_in_skill_when_checking_then_reports_drift
+  given_skill_not_in_lock_when_checking_then_reports_orphan
+  given_short_sha_when_syncing_then_rejects_lock_before_download
+  given_uppercase_sha_when_syncing_then_rejects_lock
+  given_tag_pointing_elsewhere_when_syncing_then_refuses_to_replace
+  given_path_with_parent_segment_when_syncing_then_rejects_lock
+  given_absolute_path_when_syncing_then_rejects_lock
+  given_name_with_slash_when_syncing_then_rejects_lock
+  given_repository_with_extra_segment_when_syncing_then_rejects_lock
+  given_tag_with_shell_characters_when_syncing_then_rejects_lock
+  given_missing_lock_file_when_syncing_then_fails
+  given_non_object_lock_entry_when_syncing_then_rejects_lock
+  given_unknown_option_when_running_then_prints_usage
+  given_empty_skills_directory_when_syncing_then_recreates_committed_files
+  given_synced_skill_when_inspecting_then_upstream_notice_records_pin_and_license
+  given_invalid_kind_when_syncing_then_rejects_lock
+  given_entry_with_tag_and_ref_when_syncing_then_rejects_lock
+  given_entry_without_tag_or_ref_when_syncing_then_rejects_lock
+  given_ref_with_shell_characters_when_syncing_then_rejects_lock
+  given_sha_not_reachable_from_ref_when_syncing_then_refuses_to_replace
+  given_plugin_entry_when_syncing_then_vendors_plugin_and_generates_copies
+  given_synced_plugin_when_checking_then_succeeds
+  given_synced_plugin_when_inspecting_then_upstream_notice_records_ref_sha_license_and_copies
+  given_modified_plugin_file_when_checking_then_reports_drift
+  given_modified_generated_agent_when_checking_then_reports_drift
+  given_missing_generated_agent_when_checking_then_reports_drift
+  given_modified_generated_skill_when_checking_then_reports_drift
+  given_plugin_not_in_lock_when_checking_then_reports_orphan
+  given_hand_written_agent_with_same_name_when_syncing_then_refuses_to_overwrite
+  given_hand_written_skill_with_same_name_when_syncing_then_refuses_to_overwrite
+  given_copy_no_longer_upstream_when_syncing_then_removes_stale_copies
+  given_agent_entry_when_syncing_then_vendors_agent_file_without_generated_copy
+  given_synced_agent_when_inspecting_then_upstream_notice_records_ref_sha_and_license
+  given_synced_agent_when_checking_then_succeeds
+  given_modified_vendored_agent_when_checking_then_reports_drift
+  given_agent_not_in_lock_when_checking_then_reports_orphan
+  given_agent_path_not_agent_file_when_syncing_then_rejects_lock
+  given_agent_name_not_matching_upstream_when_syncing_then_refuses_to_vendor
 )
 
 if [[ $# -gt 0 ]]; then

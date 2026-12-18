@@ -14,7 +14,8 @@
 #
 # Ported from escendit/platform (scripts/tests/find-untested-sources.test.sh @ 85096da).
 # The fixture follows this repository's layout: unit and integration test projects only,
-# with no shared architecture test project.
+# with no shared architecture test project. Test names and helpers follow the SonarCloud
+# shell conventions in AGENTS.md.
 #
 # Usage: scripts/tests/find-untested-sources.test.sh [test-name...]
 set -euo pipefail
@@ -138,18 +139,21 @@ run_engine() {
 }
 
 fail() {
-  echo "    $1"
+  local message="$1"
+  echo "    $message"
   echo "    exit status: $STATUS"
   printf '    output: %s\n' "${OUT//$'\n'/$'\n            '}"
   return 1
 }
 
 expect_status() {
-  [[ "$STATUS" -eq "$1" ]] || fail "expected exit status $1"
+  local expected="$1"
+  [[ "$STATUS" -eq "$expected" ]] || fail "expected exit status $expected"
 }
 
 expect_output() {
-  grep -qF -- "$1" <<< "$OUT" || fail "expected output to contain: $1"
+  local expected="$1"
+  grep -qF -- "$expected" <<< "$OUT" || fail "expected output to contain: $expected"
 }
 
 # Checks the engine's JSON report for the fixture: every test project kind is
@@ -202,14 +206,14 @@ run_test() {
   fi
 }
 
-Given_RepositoryAsIs_When_RunningEngine_Then_PairsFixture() {
+given_repository_as_is_when_running_engine_then_pairs_fixture() {
   run_engine
   expect_status 0
   expect_fixture_report
   expect_vendored_tree_clean
 }
 
-Given_StrictNuGetBaseline_When_RunningEngine_Then_PairsFixture() {
+given_strict_nu_get_baseline_when_running_engine_then_pairs_fixture() {
   add_strict_baseline
   run_engine
   expect_status 0
@@ -219,7 +223,7 @@ Given_StrictNuGetBaseline_When_RunningEngine_Then_PairsFixture() {
 
 # MSBuild looks up Directory.Build.targets separately from Directory.Build.props, so a
 # scoped props file alone doesn't stop root targets from reaching the vendored engine.
-Given_StrictRootBuildTargets_When_RunningEngine_Then_PairsFixture() {
+given_strict_root_build_targets_when_running_engine_then_pairs_fixture() {
   add_if_missing Directory.Build.targets '<Project>
   <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
@@ -233,7 +237,7 @@ Given_StrictRootBuildTargets_When_RunningEngine_Then_PairsFixture() {
   expect_vendored_tree_clean
 }
 
-Given_CommittedLockFile_When_RestoringInLockedMode_Then_Succeeds() {
+given_committed_lock_file_when_restoring_in_locked_mode_then_succeeds() {
   expect_committed_lock
   add_strict_baseline
   run_dotnet restore "$SCRIPT" --locked-mode
@@ -241,7 +245,7 @@ Given_CommittedLockFile_When_RestoringInLockedMode_Then_Succeeds() {
   expect_vendored_tree_clean
 }
 
-Given_StaleLockFile_When_RestoringInLockedMode_Then_FailsWithNU1004() {
+given_stale_lock_file_when_restoring_in_locked_mode_then_fails_with_nu1004() {
   expect_committed_lock
   # Pretend the vendored script asked for another version when the lock was written.
   sed 's/"requested": "\[[^,]*, )"/"requested": "[0.0.1, )"/' "$ROOT/$LOCK" > "$ROOT/$LOCK.tmp"
@@ -252,11 +256,11 @@ Given_StaleLockFile_When_RestoringInLockedMode_Then_FailsWithNU1004() {
 }
 
 tests=(
-  Given_RepositoryAsIs_When_RunningEngine_Then_PairsFixture
-  Given_StrictNuGetBaseline_When_RunningEngine_Then_PairsFixture
-  Given_StrictRootBuildTargets_When_RunningEngine_Then_PairsFixture
-  Given_CommittedLockFile_When_RestoringInLockedMode_Then_Succeeds
-  Given_StaleLockFile_When_RestoringInLockedMode_Then_FailsWithNU1004
+  given_repository_as_is_when_running_engine_then_pairs_fixture
+  given_strict_nu_get_baseline_when_running_engine_then_pairs_fixture
+  given_strict_root_build_targets_when_running_engine_then_pairs_fixture
+  given_committed_lock_file_when_restoring_in_locked_mode_then_succeeds
+  given_stale_lock_file_when_restoring_in_locked_mode_then_fails_with_nu1004
 )
 
 if [[ $# -gt 0 ]]; then
