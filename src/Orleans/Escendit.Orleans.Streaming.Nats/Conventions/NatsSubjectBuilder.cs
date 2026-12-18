@@ -42,11 +42,6 @@ internal sealed class NatsSubjectBuilder
     public const string DefaultTypePrefix = "com.escendit.";
 
     /// <summary>
-    /// The number of tokens in a type without its prefix: <c>{domain}.{entity}.{event}.v{major}</c>.
-    /// </summary>
-    private const int TypeTokenCount = 4;
-
-    /// <summary>
     /// Initializes a new instance of the <see cref="NatsSubjectBuilder"/> class.
     /// </summary>
     /// <param name="subjectPrefix">The subject prefix: one or more <c>.</c>-separated subject tokens.</param>
@@ -129,7 +124,7 @@ internal sealed class NatsSubjectBuilder
         ArgumentNullException.ThrowIfNull(subject);
         ArgumentNullException.ThrowIfNull(partitionKey);
 
-        var eventType = GetEventType(type);
+        var eventType = NatsEventType.Parse(type, TypePrefix, nameof(type));
         SubjectToken.ThrowIfInvalid(organization);
         SubjectToken.ThrowIfInvalid(subject);
         var partition = Fnv1a32.Partition(partitionKey, PartitionCount);
@@ -178,69 +173,4 @@ internal sealed class NatsSubjectBuilder
                 $"CloudEvent attribute '{attributeName}' must be a string.",
                 nameof(cloudEvent)),
         };
-
-    private static bool IsMajorVersion(ReadOnlySpan<char> token)
-    {
-        // A single number: no leading zeros, so 'v1' and 'v01' can't name the same version with different subjects.
-        if (token.Length < 2 || token[0] != 'v' || (token[1] == '0' && token.Length > 2))
-        {
-            return false;
-        }
-
-        foreach (var c in token[1..])
-        {
-            if (!char.IsAsciiDigit(c))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /// <summary>
-    /// Returns the type without <see cref="TypePrefix"/>, after checking that it is
-    /// <c>{domain}.{entity}.{event}.v{major}</c>.
-    /// </summary>
-    /// <param name="type">The CloudEvent <c>type</c>.</param>
-    /// <returns>The type without <see cref="TypePrefix"/>, for example <c>sales.order.placed.v1</c>.</returns>
-    /// <exception cref="ArgumentException"><paramref name="type"/> is invalid.</exception>
-    private ReadOnlySpan<char> GetEventType(string type)
-    {
-        if (!type.StartsWith(TypePrefix, StringComparison.Ordinal))
-        {
-            throw new ArgumentException(
-                $"CloudEvent type '{type}' does not start with the type prefix '{TypePrefix}'.",
-                nameof(type));
-        }
-
-        var eventType = type.AsSpan(TypePrefix.Length);
-
-        // One more slot than needed: a type with too many tokens fills it, so the count shows the excess.
-        Span<Range> tokens = stackalloc Range[TypeTokenCount + 1];
-        if (eventType.Split(tokens, SubjectToken.Separator) != TypeTokenCount)
-        {
-            throw new ArgumentException(
-                $"CloudEvent type '{type}' must be '{TypePrefix}<domain>.<entity>.<event>.v<major>'.",
-                nameof(type));
-        }
-
-        foreach (var token in tokens[..TypeTokenCount])
-        {
-            var violation = SubjectToken.GetViolation(eventType[token]);
-            if (violation is not null)
-            {
-                throw new ArgumentException($"CloudEvent type '{type}' has a token that {violation}.", nameof(type));
-            }
-        }
-
-        if (!IsMajorVersion(eventType[tokens[TypeTokenCount - 1]]))
-        {
-            throw new ArgumentException(
-                $"CloudEvent type '{type}' must end with '.v<major>', where <major> is an ASCII number without leading zeros.",
-                nameof(type));
-        }
-
-        return eventType;
-    }
 }
