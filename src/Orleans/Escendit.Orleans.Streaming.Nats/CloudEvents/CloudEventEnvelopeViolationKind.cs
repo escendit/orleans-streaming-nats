@@ -14,7 +14,7 @@ internal enum CloudEventEnvelopeViolationKind
     Missing,
 
     /// <summary>
-    /// The attribute is set, but empty: an empty or whitespace-only string, or an empty URI.
+    /// The attribute is set, but to an empty or whitespace-only string.
     /// </summary>
     Empty,
 
