@@ -465,8 +465,9 @@ jobs:
   `nuget.config`, `global.json`, `.editorconfig`, `.globalconfig`). Other events always run the checks.
 - **Vendored agent skills**: when something relevant changed, runs the sync script's tests,
   `scripts/sync-agent-skills.sh --check`, the overlay checker's tests, `scripts/check-skill-overlays.sh`, and
-  `scripts/tests/find-untested-sources.test.sh`. Otherwise it reports success without checking. Like the conventional
-  commit checks, it has no `paths` filter.
+  `scripts/tests/find-untested-sources.test.sh`. Otherwise it reports success without checking. If **Detect changes**
+  doesn't succeed, it fails instead of being skipped, because GitHub counts a skipped required check as passed. Like
+  the conventional commit checks, it has no `paths` filter.
 
 Which of these checks block a merge is listed in [Gate status](#gate-status).
 
@@ -498,10 +499,10 @@ The repository is public, so the `main` ruleset can require status checks, signa
 | Signed commits on `main` (`main` ruleset, see [Git & PR workflow](#git--pr-workflow)) | Enforced | — |
 | CodeQL results (`main` ruleset code scanning rule: security alerts high or higher, and errors and warnings) | Enforced | — |
 | `PR title`, `Commit messages`, `Checker tests` (`conventional-commits.yml`, see [Commit messages](#commit-messages)) | Enforced | — |
+| `Vendored agent skills` (`agent-skills.yml`, see [Vendored agent skills](#vendored-agent-skills)) | Enforced | — |
 | `Analyze (C#)` (`codeql.yml`) | Runs | It's added to the ruleset's required status checks |
 | `Build, test, pack`, `Secret scan` (`ci.yml`) | Runs | They're added to the ruleset's required status checks |
 | `Submit dependency snapshot`, `Review dependencies` (`dependency-review.yml`) | Runs | `Review dependencies` is added to the ruleset's required status checks |
-| `Vendored agent skills` (`agent-skills.yml`, see [Vendored agent skills](#vendored-agent-skills)) | Runs | It's added to the ruleset's required status checks |
 | Betterleaks and the commit message checker as local hooks (`.pre-commit-config.yaml`) | Runs | Never: local hooks are opt-in. The CI jobs above are the gate |
 
 - Organization admins can bypass the ruleset. Don't ask for a bypass to get a change through.
