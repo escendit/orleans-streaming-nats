@@ -22,8 +22,8 @@ using global::Orleans.Runtime;
 /// </para>
 /// <para>
 /// A grain that wants several event types of an aggregate, such as <c>placed</c> and <c>paid</c>, subscribes to one
-/// stream per event type. All event types of an aggregate share a partition, so they arrive in publish order on the
-/// same queue.
+/// stream per event type. All event types of an aggregate share a partition, so they are delivered from the same
+/// queue.
 /// </para>
 /// <para>
 /// The type, the organization, and the subject follow the rules of the NATS subject, so an event this mapper accepts
