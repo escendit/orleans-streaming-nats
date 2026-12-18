@@ -198,39 +198,14 @@ internal sealed class NatsStreamProvisioner
         StreamConfig? config,
         CancellationToken cancellationToken)
     {
-        var updated = false;
         Exception? failure = null;
-        var failedAction = string.Empty;
-        for (var attempt = 1; ; attempt++)
+        var action = string.Empty;
+        for (var attempt = 1; attempt <= MaxWriteAttempts; attempt++)
         {
-            if ((updated || failure is not null) && config is not null && Captures(config, streamName, subject))
-            {
-                // A write of ours, or of another writer, left a stream that captures the subject.
-                if (failure is null)
-                {
-                    _logger.StreamUpdated(_providerName, streamName, subject);
-                }
-                else
-                {
-                    _logger.StreamNotMerged(_providerName, streamName, subject, failure.Message);
-                }
-
-                return null;
-            }
-
-            if (attempt > MaxWriteAttempts)
-            {
-                break;
-            }
-
             if (config is null)
             {
-                var created = new StreamConfig(streamName, [subject])
-                {
-                    Storage = ProvisionedStorage,
-                    Retention = ProvisionedRetention,
-                    DuplicateWindow = _options.DuplicateWindow,
-                };
+                action = "created";
+                var created = CreateStreamConfig(streamName, subject);
                 failure = await TryWriteAsync(() => _client.CreateStreamAsync(created, cancellationToken));
                 if (failure is null)
                 {
@@ -238,47 +213,94 @@ internal sealed class NatsStreamProvisioner
                     _logger.StreamCreated(_providerName, streamName, subject);
                     return null;
                 }
-
-                failedAction = "created";
             }
             else
             {
-                if (GetImmutableSettingMismatch(config) is { } mismatch)
+                if (TryUseWithoutUpdate(streamName, subject, config, out var outcome))
                 {
-                    return UseUnmergedStream(streamName, subject, config, mismatch);
+                    return outcome;
                 }
 
-                var captures = Captures(config, streamName, subject);
-                if (captures && config.DuplicateWindow == _options.DuplicateWindow)
-                {
-                    _logger.StreamVerified(_providerName, streamName, subject);
-                    return null;
-                }
-
-                // Merge: keep every other setting and subject the operator chose.
-                var merged = config with
-                {
-                    Subjects = captures ? config.Subjects : [.. GetSubjects(config, streamName), subject],
-                    DuplicateWindow = _options.DuplicateWindow,
-                };
+                action = "updated";
+                var merged = Merge(streamName, subject, config);
                 failure = await TryWriteAsync(() => _client.UpdateStreamAsync(merged, cancellationToken));
-                updated |= failure is null;
-                failedAction = "updated";
             }
 
             // Another writer may have created or updated the stream: read what the server has now.
             config = await GetStreamConfigAsync(streamName, cancellationToken);
+            if (config is not null && Captures(config, streamName, subject))
+            {
+                LogWritten(streamName, subject, failure);
+                return null;
+            }
         }
 
         if (failure is not null)
         {
             throw new OrleansConfigurationException(
-                FormatFailure(streamName, $"can't be {failedAction}: {failure.Message}"),
+                FormatFailure(streamName, $"can't be {action}: {failure.Message}"),
                 failure);
         }
 
         return $"still doesn't capture the subject '{subject}' after {MaxWriteAttempts} updates: something else keeps "
             + "updating the stream.";
+    }
+
+    private StreamConfig CreateStreamConfig(string streamName, string subject) =>
+        new(streamName, [subject])
+        {
+            Storage = ProvisionedStorage,
+            Retention = ProvisionedRetention,
+            DuplicateWindow = _options.DuplicateWindow,
+        };
+
+    /// <summary>
+    /// Merges the provider's settings into an existing stream: every other setting and subject the operator chose is
+    /// kept, the subject is added if none of the stream's subjects covers it, and the duplicate window is set.
+    /// </summary>
+    private StreamConfig Merge(string streamName, string subject, StreamConfig config) =>
+        config with
+        {
+            Subjects = Captures(config, streamName, subject)
+                ? config.Subjects
+                : [.. GetSubjects(config, streamName), subject],
+            DuplicateWindow = _options.DuplicateWindow,
+        };
+
+    /// <summary>
+    /// Decides about an existing stream without writing to it: one that can't be merged is verified, and one that
+    /// already has the provider's settings is used as it is.
+    /// </summary>
+    /// <returns><see langword="true"/> if the stream needs no update; <paramref name="failure"/> then says why it
+    /// can't be used, or is <see langword="null"/> if it can.</returns>
+    private bool TryUseWithoutUpdate(string streamName, string subject, StreamConfig config, out string? failure)
+    {
+        if (GetImmutableSettingMismatch(config) is { } mismatch)
+        {
+            failure = UseUnmergedStream(streamName, subject, config, mismatch);
+            return true;
+        }
+
+        failure = null;
+        if (!Captures(config, streamName, subject) || config.DuplicateWindow != _options.DuplicateWindow)
+        {
+            return false;
+        }
+
+        _logger.StreamVerified(_providerName, streamName, subject);
+        return true;
+    }
+
+    private void LogWritten(string streamName, string subject, Exception? failure)
+    {
+        if (failure is null)
+        {
+            _logger.StreamUpdated(_providerName, streamName, subject);
+        }
+        else
+        {
+            _logger.StreamNotMerged(_providerName, streamName, subject, failure.Message);
+        }
     }
 
     private string? UseUnmergedStream(string streamName, string subject, StreamConfig config, string reason)

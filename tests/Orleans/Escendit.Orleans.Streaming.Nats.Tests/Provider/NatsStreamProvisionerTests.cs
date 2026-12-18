@@ -39,12 +39,12 @@ public sealed class NatsStreamProvisionerTests
     /// Gets subjects of the event stream that capture <c>events.&gt;</c> without being equal to it.
     /// </summary>
     /// <value>The subjects of the event stream.</value>
-    public static TheoryData<string[]> CoveringEventSubjects { get; } = new()
-    {
+    public static TheoryData<string[]> CoveringEventSubjects { get; } =
+    [
         new[] { ">" },
         new[] { "*.>" },
         new[] { "other.>", "events.>" },
-    };
+    ];
 
     /// <summary>
     /// Gets streams that don't capture their subject: the stream name, its subjects, and the subject it must capture.

@@ -285,7 +285,7 @@ public sealed class StreamProvisioningTests
     }
 
     private static async Task<StreamConfig> GetConfigAsync(
-        INatsJSContext jetStream,
+        NatsJSContext jetStream,
         string streamName,
         CancellationToken cancellationToken)
     {
