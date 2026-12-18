@@ -198,11 +198,6 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         var fetched = new List<(ulong StreamSequence, PendingMessage Pending)>(messages.Count);
         foreach (var message in messages)
         {
-            if (message.NumDelivered > 1)
-            {
-                _metrics.RecordRedelivered(ConsumerName);
-            }
-
             if (ToContainer(message) is { } container)
             {
                 containers.Add(container);
@@ -291,6 +286,12 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
 
     private NatsBatchContainer? ToContainer(NatsReceivedMessage message)
     {
+        // Counted before the conversion, so a redelivered message that can't be converted is counted too.
+        if (message.NumDelivered > 1)
+        {
+            _metrics.RecordRedelivered(ConsumerName);
+        }
+
         using var activity = NatsStreamingTelemetry.StartReceive(
             message.Headers,
             message.Subject,
