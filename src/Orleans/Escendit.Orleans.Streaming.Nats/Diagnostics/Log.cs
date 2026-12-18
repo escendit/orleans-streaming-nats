@@ -1,0 +1,29 @@
+﻿// Licensed to the Escendit GmbH under one or more agreements.
+// The Escendit GmbH licenses this file to you under the Apache License 2.0.
+
+namespace Escendit.Orleans.Streaming.Nats.Diagnostics;
+
+using Microsoft.Extensions.Logging;
+
+/// <summary>
+/// The log messages of the provider that don't belong to the adapter or the receiver. They never hold payloads,
+/// tokens, or personal data.
+/// </summary>
+/// <remarks>
+/// Event IDs 1 to 19 belong to the adapter and the receiver; the messages here use 21 to 29.
+/// </remarks>
+internal static partial class Log
+{
+    /// <summary>
+    /// Logs a provider without a consumer prefix: services that use the same consumer names on its stream split the
+    /// events between them instead of each getting all of them.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="streamName">The JetStream stream name.</param>
+    [LoggerMessage(
+        EventId = 21,
+        Level = LogLevel.Warning,
+        Message = "NATS stream provider '{ProviderName}' has an empty ConsumerPrefix: services that use the same consumer names on stream '{StreamName}' split its events between them instead of each getting all of them. Set a ConsumerPrefix per service.")]
+    public static partial void EmptyConsumerPrefix(this ILogger logger, string providerName, string streamName);
+}
