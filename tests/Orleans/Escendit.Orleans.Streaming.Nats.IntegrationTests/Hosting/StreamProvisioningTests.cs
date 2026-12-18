@@ -5,8 +5,11 @@ namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.Hosting;
 
 using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
+using global::Orleans.Hosting;
 using global::Orleans.Runtime;
 using global::Orleans.TestingHost;
+using Microsoft.Extensions.DependencyInjection;
+using NATS.Client.Core;
 using NATS.Client.JetStream;
 using NATS.Client.JetStream.Models;
 using Xunit;
@@ -173,6 +176,98 @@ public sealed class StreamProvisioningTests
         Assert.Equal(
             Enumerable.Range(0, partitionCount).Select(partition => $"{names.Provider}-{partition}").Order(StringComparer.Ordinal),
             consumers.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// With <c>ProvisionStreams</c> on, two providers of one silo that share the streams but publish under different
+    /// subject prefixes both start, even though the silo provisions the streams for both at the same time, and the
+    /// streams end up capturing the subjects of both.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task SiloWithTwoProvidersOnSharedStreamsProvisionsTheSubjectsOfBoth()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+        var otherSubjectPrefix = $"b{names.SubjectPrefix}";
+        var otherDeadLetterSubjectPrefix = $"dlq.b{names.SubjectPrefix}";
+        var builder = NatsTestCluster.CreateBuilder(_nats, names, new ReceivedEvents(), configure: Provision);
+        builder.ConfigureSilo((_, silo) => silo.AddNatsStreams($"{names.Provider}-b", options =>
+        {
+            options.StreamName = names.Stream;
+            options.SubjectPrefix = otherSubjectPrefix;
+            options.DeadLetterStreamName = names.DeadLetterStream;
+            options.DeadLetterSubjectPrefix = otherDeadLetterSubjectPrefix;
+            Provision(options);
+        }));
+        builder.Options.InitializeClientOnDeploy = false;
+
+        await using (var cluster = builder.Build())
+        {
+            await cluster.DeployAsync(cancellationToken);
+        }
+
+        await using var connection = _nats.Connect();
+        var jetStream = new NatsJSContext(connection);
+        var stream = await GetConfigAsync(jetStream, names.Stream, cancellationToken);
+        Assert.Equal(
+            new[] { $"{names.SubjectPrefix}.>", $"{otherSubjectPrefix}.>" }.Order(StringComparer.Ordinal),
+            stream.Subjects!.Order(StringComparer.Ordinal));
+        var deadLetterStream = await GetConfigAsync(jetStream, names.DeadLetterStream, cancellationToken);
+        Assert.Equal(
+            new[] { $"{names.DeadLetterSubjectPrefix}.>", $"{otherDeadLetterSubjectPrefix}.>" }.Order(StringComparer.Ordinal),
+            deadLetterStream.Subjects!.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// With <c>ProvisionStreams</c> on, an existing stream on memory storage, which NATS can't move to file storage,
+    /// is used as it is when it captures the provider's subject: the silo starts, and the stream isn't changed.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task SiloUsesAnExistingMemoryStreamThatCapturesItsSubjectWhenProvisioningIsOn()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+        await using var connection = _nats.Connect();
+        var jetStream = new NatsJSContext(connection);
+        await jetStream.CreateStreamAsync(
+            new StreamConfig(names.Stream, [$"{names.SubjectPrefix}.>"]) { Storage = StreamConfigStorage.Memory },
+            cancellationToken);
+
+        await using (await NatsTestCluster.DeployAsync(_nats, names, cancellationToken, configure: Provision))
+        {
+        }
+
+        var config = await GetConfigAsync(jetStream, names.Stream, cancellationToken);
+        Assert.Equal(StreamConfigStorage.Memory, config.Storage);
+        Assert.NotEqual(ProvisionedDuplicateWindow, config.DuplicateWindow);
+    }
+
+    /// <summary>
+    /// A silo whose NATS server can't be reached doesn't start: the stream check fails instead of waiting forever,
+    /// and the failure names the provider and the stream.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task SiloDoesNotStartWhenNatsIsUnreachable()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+        var builder = NatsTestCluster.CreateBuilder(_nats, names, new ReceivedEvents());
+        builder.ConfigureSilo((_, silo) => silo.Services.AddSingleton<INatsConnection>(
+            _ => new NatsConnection(new NatsOpts { Url = "nats://127.0.0.1:1" })));
+        builder.Options.InitializeClientOnDeploy = false;
+        await using var cluster = builder.Build();
+
+        var exception = await Assert.ThrowsAnyAsync<Exception>(() => cluster.DeployAsync(cancellationToken));
+
+        var failure = Exceptions.Find<OrleansConfigurationException>(exception);
+        Assert.NotNull(failure);
+        Assert.Contains(
+            $"NATS stream provider '{names.Provider}': stream '{names.Stream}' can't be checked",
+            failure.Message,
+            StringComparison.Ordinal);
     }
 
     private static void Provision(NatsStreamOptions options)
