@@ -3,6 +3,7 @@
 
 namespace Escendit.Orleans.Streaming.Nats.Tests.Provider;
 
+using System.Text;
 using System.Text.Json;
 using CloudNative.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
@@ -26,7 +27,9 @@ public sealed class NatsQueueAdapterReceiverDeadLetterTests : IDisposable
     private const string Organization = "org-01";
     private const string AggregateId = "order-12345";
     private const string PlacedType = "com.escendit.sales.order.placed.v1";
+    private const string OtherType = "com.other.sales.order.placed.v1";
     private const string Subject = "events.6.org-01.sales.order.placed.v1.order-12345";
+    private const string SecretData = "{\"secret\":\"card-4111\"}";
 
     private static readonly TimeSpan InitializeTimeout = TimeSpan.FromSeconds(5);
 
@@ -186,6 +189,96 @@ public sealed class NatsQueueAdapterReceiverDeadLetterTests : IDisposable
             && Equals(entry.Properties["StreamSequence"], 41UL));
     }
 
+    /// <summary>
+    /// A message that can't be decoded never reaches Orleans: at its first delivery, it's published to the dead-letter
+    /// stream with its body, its headers, and reason <c>decode-failed</c>, and then terminated.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task UndecodableMessageIsDeadLetteredAndTermed()
+    {
+        using var receiver = await CreateInitializedReceiverAsync();
+        var calls = new List<string>();
+        _publisher.CallLog = calls;
+        var acknowledger = new FakeNatsMessageAcknowledger { CallLog = calls };
+        Consumer.Enqueue(UndecodableMessage(41, acknowledger), BinaryMessage(42));
+
+        var containers = await FetchAsync(receiver);
+
+        Assert.Equal(42UL, Tokens(containers).Single().StreamSequence);
+        var published = Assert.Single(_publisher.Published);
+        Assert.Equal("dlq.events." + Subject, published.Subject);
+        Assert.Equal(SecretData, Encoding.UTF8.GetString(published.Data));
+        Assert.Equal("application/json", published.Headers["Content-Type"].ToString());
+        Assert.Equal("decode-failed", published.Headers["escendit-dlq-reason"].ToString());
+        Assert.Equal("1", published.Headers["escendit-dlq-delivered"].ToString());
+        Assert.Equal(["publish", "term"], calls);
+        Assert.Equal(0, acknowledger.Acks);
+    }
+
+    /// <summary>
+    /// A message that can't be decoded and whose dead-letter publish fails isn't terminated, so JetStream delivers it
+    /// again.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task UndecodableMessageIsNotTermedWhenDeadLetterFails()
+    {
+        using var receiver = await CreateInitializedReceiverAsync();
+        _publisher.Exception = new NatsException("no responders");
+        var acknowledger = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(UndecodableMessage(41, acknowledger));
+
+        var containers = await FetchAsync(receiver);
+
+        Assert.Empty(containers);
+        Assert.Equal(0, acknowledger.Terms);
+        Assert.Equal(0, acknowledger.Acks);
+    }
+
+    /// <summary>
+    /// A CloudEvent the stream ID mapper rejects before its last delivery is left unacked, so JetStream delivers it
+    /// again after its back-off: the mapper may accept it then.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task UnmappableMessageBelowMaxDeliverIsLeftUnacked()
+    {
+        using var receiver = await CreateInitializedReceiverAsync(new NatsStreamOptions { MaxDeliver = 6 });
+        var acknowledger = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(BinaryMessage(41, numDelivered: 5, type: OtherType, acknowledger: acknowledger));
+
+        var containers = await FetchAsync(receiver);
+
+        Assert.Empty(containers);
+        Assert.Empty(_publisher.Published);
+        Assert.Equal(0, acknowledger.Terms);
+        Assert.Equal(0, acknowledger.Acks);
+    }
+
+    /// <summary>
+    /// A CloudEvent the stream ID mapper rejects at its last delivery is published to the dead-letter stream with
+    /// reason <c>mapping-failed</c>, and then terminated.
+    /// </summary>
+    /// <param name="numDelivered">The delivery count.</param>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Theory]
+    [InlineData(6UL)]
+    [InlineData(7UL)]
+    public async Task UnmappableMessageAtMaxDeliverIsDeadLettered(ulong numDelivered)
+    {
+        using var receiver = await CreateInitializedReceiverAsync(new NatsStreamOptions { MaxDeliver = 6 });
+        var acknowledger = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(BinaryMessage(41, numDelivered, type: OtherType, acknowledger: acknowledger));
+
+        var containers = await FetchAsync(receiver);
+
+        Assert.Empty(containers);
+        var published = Assert.Single(_publisher.Published);
+        Assert.Equal("mapping-failed", published.Headers["escendit-dlq-reason"].ToString());
+        Assert.Equal(1, acknowledger.Terms);
+    }
+
     private static NatsStreamOptions NoBackOff(TimeSpan ackWait) => new() { BackOff = [], AckWait = ackWait };
 
     private static CloudEvent CreateEvent(ulong sequence, string type = PlacedType)
@@ -204,6 +297,15 @@ public sealed class NatsQueueAdapterReceiverDeadLetterTests : IDisposable
         cloudEvent[CloudEventAttributes.Organization] = Organization;
         return cloudEvent;
     }
+
+    private static NatsReceivedMessage UndecodableMessage(ulong sequence, FakeNatsMessageAcknowledger acknowledger) =>
+        new(
+            Subject,
+            new NatsHeaders { ["Content-Type"] = "application/json" },
+            Encoding.UTF8.GetBytes(SecretData),
+            sequence,
+            1,
+            acknowledger);
 
     private static NatsStreamSequenceToken[] Tokens(IList<IBatchContainer> containers) =>
         [.. containers.Select(container => Assert.IsType<NatsBatchContainer>(container).SequenceToken)];

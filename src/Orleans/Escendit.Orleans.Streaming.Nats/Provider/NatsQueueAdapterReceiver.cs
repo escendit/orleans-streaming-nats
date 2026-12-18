@@ -343,9 +343,11 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         {
             var failure = decoded.Failure.Value;
             NatsStreamingTelemetry.SetError(activity, failure.Kind.ToString());
-            LeaveUnacked(message);
+            ForgetPending(message);
             LogUndecodable(_providerName, ConsumerName, message.StreamSequence, failure.Kind, failure.Name);
-            return default;
+
+            // Decoding is deterministic: another delivery can't succeed, so the message goes to the dead letters now.
+            return new(Container: null, NatsDeadLetter.DecodeFailedReason);
         }
 
         var cloudEvent = decoded.CloudEvent;
@@ -358,9 +360,13 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         catch (ArgumentException)
         {
             NatsStreamingTelemetry.SetError(activity, "mapping");
-            LeaveUnacked(message);
-            LogUnmappable(_providerName, ConsumerName, message.StreamSequence, cloudEvent.Id);
-            return default;
+            ForgetPending(message);
+            LogUnmappable(_providerName, ConsumerName, message.StreamSequence, cloudEvent.Id, message.NumDelivered);
+
+            // The mapper may accept the event at a later delivery, so it's retried with the back-off until the last.
+            return message.NumDelivered >= (ulong)_maxDeliver
+                ? new(Container: null, NatsDeadLetter.MappingFailedReason)
+                : default;
         }
 
         if (message.NumDelivered > (ulong)_maxDeliver)
@@ -418,12 +424,10 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     }
 
     /// <summary>
-    /// Leaves a message the receiver can't deliver unacked, so JetStream delivers it again.
+    /// Forgets an earlier delivery of a message the receiver doesn't hand to Orleans, so that delivery is neither
+    /// acked nor kept alive by in-progress acks.
     /// </summary>
-    /// <remarks>
-    /// The dead-letter path (escendit/orleans-streaming-nats#22) takes over here.
-    /// </remarks>
-    private void LeaveUnacked(NatsReceivedMessage message) =>
+    private void ForgetPending(NatsReceivedMessage message) =>
         _pending.Remove(message.StreamSequence);
 
     private async Task SendInProgressAcksAsync(CancellationToken cancellationToken)

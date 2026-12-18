@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 internal sealed partial class NatsQueueAdapterReceiver
 {
     /// <summary>
-    /// Logs a message that can't be decoded as a CloudEvent, and is left unacked.
+    /// Logs a message that can't be decoded as a CloudEvent: it's moved to the dead-letter stream.
     /// </summary>
     /// <param name="providerName">The provider name.</param>
     /// <param name="consumerName">The consumer name.</param>
@@ -23,7 +23,7 @@ internal sealed partial class NatsQueueAdapterReceiver
     [LoggerMessage(
         EventId = 11,
         Level = LogLevel.Warning,
-        Message = "NATS stream provider '{ProviderName}' consumer '{ConsumerName}' left message {StreamSequence} unacked: it can't be decoded as a CloudEvent ({FailureKind}, '{FailureName}').")]
+        Message = "NATS stream provider '{ProviderName}' consumer '{ConsumerName}' can't decode message {StreamSequence} as a CloudEvent ({FailureKind}, '{FailureName}'); it goes to the dead-letter stream.")]
     private partial void LogUndecodable(
         string providerName,
         string consumerName,
@@ -32,21 +32,24 @@ internal sealed partial class NatsQueueAdapterReceiver
         string? failureName);
 
     /// <summary>
-    /// Logs a CloudEvent that can't be mapped to a stream, and is left unacked.
+    /// Logs a CloudEvent that can't be mapped to a stream: it's left unacked, and moved to the dead-letter stream at
+    /// its last delivery.
     /// </summary>
     /// <param name="providerName">The provider name.</param>
     /// <param name="consumerName">The consumer name.</param>
     /// <param name="streamSequence">The stream sequence of the message.</param>
     /// <param name="cloudEventId">The CloudEvent <c>id</c>.</param>
+    /// <param name="numDelivered">How many times the message was delivered.</param>
     [LoggerMessage(
         EventId = 12,
         Level = LogLevel.Warning,
-        Message = "NATS stream provider '{ProviderName}' consumer '{ConsumerName}' left message {StreamSequence} unacked: CloudEvent '{CloudEventId}' can't be mapped to a stream.")]
+        Message = "NATS stream provider '{ProviderName}' consumer '{ConsumerName}' can't map CloudEvent '{CloudEventId}' of message {StreamSequence} to a stream at delivery {NumDelivered}; it's delivered again, and goes to the dead-letter stream after the last delivery.")]
     private partial void LogUnmappable(
         string providerName,
         string consumerName,
         ulong streamSequence,
-        string? cloudEventId);
+        string? cloudEventId,
+        ulong numDelivered);
 
     /// <summary>
     /// Logs an ack that failed: the message is delivered again after its ack wait.
