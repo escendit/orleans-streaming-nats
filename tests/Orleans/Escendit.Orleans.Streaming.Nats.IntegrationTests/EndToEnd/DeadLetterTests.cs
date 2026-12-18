@@ -18,8 +18,14 @@ using Xunit;
 /// </summary>
 /// <remarks>
 /// The provider runs with one partition, so every message goes through one durable consumer, in stream order, and
-/// with short delays: three deliveries one second apart, and the pulling agent gives up on a delivery after one
-/// second.
+/// with short delays: three deliveries, and the pulling agent gives up on a delivery after one second.
+/// <para>
+/// The ack wait (<see cref="NatsStreamOptions.BackOff"/>) stays well above the time the pulling agent spends on a
+/// failing delivery. The receiver keeps a delivery alive with in-progress acks only when Orleans polls it, after half
+/// the ack wait; with an ack wait close to <see cref="MaxEventDeliveryTime"/>, a slow poll lets JetStream redeliver
+/// the message while Orleans still retries the earlier delivery, so it's dead-lettered at delivery
+/// <see cref="MaxDeliver"/> + 1.
+/// </para>
 /// </remarks>
 public sealed class DeadLetterTests
 {
@@ -34,6 +40,7 @@ public sealed class DeadLetterTests
     private const string MessageIdHeader = "Nats-Msg-Id";
 
     private static readonly TimeSpan MaxEventDeliveryTime = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan AckWait = TimeSpan.FromSeconds(3);
 
     private readonly NatsContainerFixture _nats;
 
@@ -171,7 +178,7 @@ public sealed class DeadLetterTests
             {
                 options.PartitionCount = PartitionCount;
                 options.MaxDeliver = MaxDeliver;
-                options.BackOff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1)];
+                options.BackOff = [AckWait, AckWait];
             },
             configureSilo: silo => silo.Services.Configure<StreamPullingAgentOptions>(
                 provider,
