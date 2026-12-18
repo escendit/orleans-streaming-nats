@@ -3,8 +3,10 @@
 
 namespace Escendit.Orleans.Streaming.Nats.Tests.Provider;
 
+using System.Diagnostics.Metrics;
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Diagnostics;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using Escendit.Orleans.Streaming.Nats.Provider;
 using global::Orleans.Configuration;
@@ -177,6 +179,41 @@ public sealed class NatsQueueAdapterFactoryTests : IDisposable
     }
 
     /// <summary>
+    /// The provider's metrics use the meter factory of the host, when there is one.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CreateUsesRegisteredMeterFactory()
+    {
+        using var meterFactory = new FakeMeterFactory();
+        var services = CreateServices();
+        services.AddSingleton<INatsConnection>(_ => new NatsConnection());
+        services.AddSingleton<IMeterFactory>(meterFactory);
+        await using var provider = services.BuildServiceProvider();
+
+        var factory = NatsQueueAdapterFactory.Create(provider, ProviderName);
+
+        Assert.Same(meterFactory, factory.Context.Metrics.Meter.Scope);
+    }
+
+    /// <summary>
+    /// Without a meter factory in the container, the provider's metrics create their own meter.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CreateWithoutMeterFactoryCreatesOwnMeter()
+    {
+        var services = CreateServices();
+        services.AddSingleton<INatsConnection>(_ => new NatsConnection());
+        await using var provider = services.BuildServiceProvider();
+
+        var factory = NatsQueueAdapterFactory.Create(provider, ProviderName);
+
+        Assert.Equal(NatsStreamingTelemetry.Name, factory.Context.Metrics.Meter.Name);
+        Assert.Null(factory.Context.Metrics.Meter.Scope);
+    }
+
+    /// <summary>
     /// The factory's publishes are cancelled by the provider's lifetime.
     /// </summary>
     /// <returns>A task that completes when the test is done.</returns>
@@ -335,7 +372,8 @@ public sealed class NatsQueueAdapterFactoryTests : IDisposable
                 new DefaultCloudEventStreamIdMapper(),
                 new NatsCloudEventFormatter(),
                 new FakeTimeProvider(),
-                _loggerFactory),
+                _loggerFactory,
+                new NatsStreamingMetrics(ProviderName, NatsStreamOptions.DefaultStreamName, meterFactory: null)),
             _publisher,
             _consumerClient,
             cache ?? new SimpleQueueAdapterCache(new SimpleQueueCacheOptions(), ProviderName, _loggerFactory),

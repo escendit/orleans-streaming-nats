@@ -5,6 +5,7 @@ namespace Escendit.Orleans.Streaming.Nats.Provider;
 
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Diagnostics;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using Microsoft.Extensions.Logging;
 
@@ -26,6 +27,7 @@ internal sealed class NatsStreamProviderContext
     /// <param name="formatter">The CloudEvent formatter.</param>
     /// <param name="timeProvider">The clock.</param>
     /// <param name="loggerFactory">Creates the loggers.</param>
+    /// <param name="metrics">The metrics of the provider.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty.</exception>
     public NatsStreamProviderContext(
@@ -34,7 +36,8 @@ internal sealed class NatsStreamProviderContext
         ICloudEventStreamIdMapper streamIdMapper,
         NatsCloudEventFormatter formatter,
         TimeProvider timeProvider,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        NatsStreamingMetrics metrics)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
         ArgumentNullException.ThrowIfNull(options);
@@ -42,6 +45,7 @@ internal sealed class NatsStreamProviderContext
         ArgumentNullException.ThrowIfNull(formatter);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(loggerFactory);
+        ArgumentNullException.ThrowIfNull(metrics);
 
         Name = name;
         Options = options;
@@ -49,6 +53,7 @@ internal sealed class NatsStreamProviderContext
         Formatter = formatter;
         TimeProvider = timeProvider;
         LoggerFactory = loggerFactory;
+        Metrics = metrics;
     }
 
     /// <summary>
@@ -86,4 +91,10 @@ internal sealed class NatsStreamProviderContext
     /// </summary>
     /// <value>The logger factory.</value>
     public ILoggerFactory LoggerFactory { get; }
+
+    /// <summary>
+    /// Gets the metrics of the provider.
+    /// </summary>
+    /// <value>The metrics.</value>
+    public NatsStreamingMetrics Metrics { get; }
 }

@@ -5,6 +5,7 @@ namespace Escendit.Orleans.Streaming.Nats.Tests.Provider;
 
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Diagnostics;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using Escendit.Orleans.Streaming.Nats.Provider;
 using global::Orleans.Streams;
@@ -64,7 +65,8 @@ public sealed class NatsQueueAdapterReceiverFactoryTests : IDisposable
                 new DefaultCloudEventStreamIdMapper(),
                 new NatsCloudEventFormatter(),
                 new FakeTimeProvider(),
-                _loggerFactory),
+                _loggerFactory,
+                new NatsStreamingMetrics(ProviderName, NatsStreamOptions.DefaultStreamName, meterFactory: null)),
             _queueMapper,
             _consumerClient);
 }

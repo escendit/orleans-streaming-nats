@@ -5,6 +5,7 @@ namespace Escendit.Orleans.Streaming.Nats.Tests.Provider;
 
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Diagnostics;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using Escendit.Orleans.Streaming.Nats.Provider;
 using Microsoft.Extensions.Logging;
@@ -26,8 +27,9 @@ public class NatsStreamProviderContextTests
         var formatter = new NatsCloudEventFormatter();
         var timeProvider = new FakeTimeProvider();
         using var loggerFactory = new FakeLoggerFactory();
+        var metrics = new NatsStreamingMetrics("nats", options.StreamName, meterFactory: null);
 
-        var context = new NatsStreamProviderContext("nats", options, streamIdMapper, formatter, timeProvider, loggerFactory);
+        var context = new NatsStreamProviderContext("nats", options, streamIdMapper, formatter, timeProvider, loggerFactory, metrics);
 
         Assert.Equal("nats", context.Name);
         Assert.Same(options, context.Options);
@@ -35,6 +37,7 @@ public class NatsStreamProviderContextTests
         Assert.Same(formatter, context.Formatter);
         Assert.Same(timeProvider, context.TimeProvider);
         Assert.Same(loggerFactory, context.LoggerFactory);
+        Assert.Same(metrics, context.Metrics);
     }
 
     /// <summary>
@@ -51,7 +54,8 @@ public class NatsStreamProviderContextTests
             new DefaultCloudEventStreamIdMapper(),
             new NatsCloudEventFormatter(),
             new FakeTimeProvider(),
-            loggerFactory));
+            loggerFactory,
+            new NatsStreamingMetrics("nats", NatsStreamOptions.DefaultStreamName, meterFactory: null)));
     }
 
     /// <summary>
@@ -64,6 +68,7 @@ public class NatsStreamProviderContextTests
     [InlineData("formatter")]
     [InlineData("timeProvider")]
     [InlineData("loggerFactory")]
+    [InlineData("metrics")]
     public void NullServiceThrows(string missing)
     {
         using var loggerFactory = new FakeLoggerFactory();
@@ -74,7 +79,8 @@ public class NatsStreamProviderContextTests
             missing == "streamIdMapper" ? null! : new DefaultCloudEventStreamIdMapper(),
             missing == "formatter" ? null! : new NatsCloudEventFormatter(),
             missing == "timeProvider" ? null! : new FakeTimeProvider(),
-            missing == "loggerFactory" ? null! : (ILoggerFactory)loggerFactory));
+            missing == "loggerFactory" ? null! : (ILoggerFactory)loggerFactory,
+            missing == "metrics" ? null! : new NatsStreamingMetrics("nats", NatsStreamOptions.DefaultStreamName, meterFactory: null)));
 
         Assert.Equal(missing, exception.ParamName);
     }

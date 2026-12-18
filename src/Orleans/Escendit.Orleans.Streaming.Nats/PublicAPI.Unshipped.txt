@@ -31,6 +31,7 @@ Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.SubjectPrefix.ge
 Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.SubjectPrefix.set -> void
 Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.TypePrefix.get -> string!
 Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.TypePrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Diagnostics.NatsStreamingTelemetry
 Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper
 Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper.DefaultCloudEventStreamIdMapper(string! typePrefix = "com.escendit.") -> void
 Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper.GetStreamId(CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Orleans.Runtime.StreamId
@@ -55,6 +56,7 @@ Orleans.Hosting.ISiloNatsStreamConfigurator
 Orleans.Hosting.NatsClientBuilderExtensions
 Orleans.Hosting.NatsSiloBuilderExtensions
 Orleans.Hosting.NatsStreamConfiguratorExtensions
+const Escendit.Orleans.Streaming.Nats.Diagnostics.NatsStreamingTelemetry.Name = "Escendit.Orleans.Streaming.Nats" -> string!
 static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name) -> Orleans.Hosting.IClientBuilder!
 static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name, System.Action<Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions!>! configureOptions) -> Orleans.Hosting.IClientBuilder!
 static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name, System.Action<Orleans.Hosting.IClusterClientNatsStreamConfigurator!>! configure) -> Orleans.Hosting.IClientBuilder!

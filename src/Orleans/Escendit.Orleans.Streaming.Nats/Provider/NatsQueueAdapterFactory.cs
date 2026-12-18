@@ -3,8 +3,10 @@
 
 namespace Escendit.Orleans.Streaming.Nats.Provider;
 
+using System.Diagnostics.Metrics;
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Diagnostics;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using global::Orleans.Configuration;
 using global::Orleans.Providers.Streams.Common;
@@ -91,6 +93,8 @@ internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
     /// An unkeyed mapper isn't used, so one provider's mapper can't leak into another.</description></item>
     /// <item><description>The clock is the registered <see cref="TimeProvider"/>, or else
     /// <see cref="TimeProvider.System"/>.</description></item>
+    /// <item><description>The meter of the provider's metrics (<see cref="NatsStreamingMetrics"/>) is created with the
+    /// registered <see cref="IMeterFactory"/>, or else without a factory.</description></item>
     /// <item><description>The cache is a <see cref="SimpleQueueAdapterCache"/> with the named
     /// <see cref="SimpleQueueCacheOptions"/> of the provider.</description></item>
     /// <item><description>The lifetime token is the one of the <see cref="NatsStreamProviderLifetime"/> keyed by the
@@ -118,7 +122,8 @@ internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
             streamIdMapper,
             new NatsCloudEventFormatter(),
             services.GetService<TimeProvider>() ?? TimeProvider.System,
-            loggerFactory);
+            loggerFactory,
+            new NatsStreamingMetrics(name, options.StreamName, services.GetService<IMeterFactory>()));
 
         var jetStream = new NatsJSContext(ResolveConnection(services, name));
         var cacheOptions = services.GetRequiredService<IOptionsMonitor<SimpleQueueCacheOptions>>().Get(name);
