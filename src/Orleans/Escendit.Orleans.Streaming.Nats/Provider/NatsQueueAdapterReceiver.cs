@@ -74,46 +74,32 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// <summary>
     /// Initializes a new instance of the <see cref="NatsQueueAdapterReceiver"/> class.
     /// </summary>
-    /// <param name="providerName">The provider name.</param>
+    /// <param name="context">The provider-wide services: the name, the options, the mapper, the formatter, the clock
+    /// of the in-progress acks, and the logger factory.</param>
     /// <param name="partition">The partition of the queue. Must not be negative.</param>
-    /// <param name="options">The provider options, already validated.</param>
     /// <param name="consumerClient">Creates and binds the durable consumer.</param>
-    /// <param name="streamIdMapper">The mapper from CloudEvents to streams.</param>
-    /// <param name="formatter">The CloudEvent formatter.</param>
-    /// <param name="timeProvider">The clock of the in-progress acks.</param>
-    /// <param name="logger">The logger.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="providerName"/> is empty.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="partition"/> is negative.</exception>
     public NatsQueueAdapterReceiver(
-        string providerName,
+        NatsStreamProviderContext context,
         int partition,
-        NatsStreamOptions options,
-        INatsJetStreamConsumerClient consumerClient,
-        ICloudEventStreamIdMapper streamIdMapper,
-        NatsCloudEventFormatter formatter,
-        TimeProvider timeProvider,
-        ILogger<NatsQueueAdapterReceiver> logger)
+        INatsJetStreamConsumerClient consumerClient)
     {
-        ArgumentException.ThrowIfNullOrEmpty(providerName);
-        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(consumerClient);
-        ArgumentNullException.ThrowIfNull(streamIdMapper);
-        ArgumentNullException.ThrowIfNull(formatter);
-        ArgumentNullException.ThrowIfNull(timeProvider);
-        ArgumentNullException.ThrowIfNull(logger);
 
-        _providerName = providerName;
+        var options = context.Options;
+        _providerName = context.Name;
         _streamName = options.StreamName;
         _consumerConfig = NatsConsumerConfigFactory.Create(options, partition);
         _fetchBatchSize = options.FetchBatchSize;
         _ackWait = options.AckWait;
         _backOff = [.. options.BackOff];
         _consumerClient = consumerClient;
-        _streamIdMapper = streamIdMapper;
-        _formatter = formatter;
-        _timeProvider = timeProvider;
-        _logger = logger;
+        _streamIdMapper = context.StreamIdMapper;
+        _formatter = context.Formatter;
+        _timeProvider = context.TimeProvider;
+        _logger = context.LoggerFactory.CreateLogger<NatsQueueAdapterReceiver>();
     }
 
     /// <summary>

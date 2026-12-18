@@ -67,42 +67,31 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     /// <summary>
     /// Initializes a new instance of the <see cref="NatsQueueAdapter"/> class.
     /// </summary>
-    /// <param name="name">The provider name.</param>
-    /// <param name="options">The provider options, already validated.</param>
+    /// <param name="context">The provider-wide services: the name, the options, the mapper, the formatter, and the
+    /// logger factory.</param>
     /// <param name="publisher">The JetStream publisher.</param>
-    /// <param name="streamIdMapper">The mapper from CloudEvents to streams.</param>
-    /// <param name="formatter">The CloudEvent formatter.</param>
     /// <param name="receiverFactory">Creates the receiver of each queue.</param>
-    /// <param name="logger">The logger.</param>
     /// <param name="lifetimeToken">Cancelled when the provider shuts down; passed to every publish.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or the subject options are
-    /// invalid.</exception>
+    /// <exception cref="ArgumentException">The subject options are invalid.</exception>
     public NatsQueueAdapter(
-        string name,
-        NatsStreamOptions options,
+        NatsStreamProviderContext context,
         INatsJetStreamPublisher publisher,
-        ICloudEventStreamIdMapper streamIdMapper,
-        NatsCloudEventFormatter formatter,
         NatsQueueAdapterReceiverFactory receiverFactory,
-        ILogger<NatsQueueAdapter> logger,
         CancellationToken lifetimeToken)
     {
-        ArgumentException.ThrowIfNullOrEmpty(name);
-        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(publisher);
-        ArgumentNullException.ThrowIfNull(streamIdMapper);
-        ArgumentNullException.ThrowIfNull(formatter);
         ArgumentNullException.ThrowIfNull(receiverFactory);
-        ArgumentNullException.ThrowIfNull(logger);
 
-        Name = name;
+        var options = context.Options;
+        Name = context.Name;
         _streamName = options.StreamName;
         _publisher = publisher;
-        _streamIdMapper = streamIdMapper;
-        _formatter = formatter;
+        _streamIdMapper = context.StreamIdMapper;
+        _formatter = context.Formatter;
         _subjectBuilder = new(options.SubjectPrefix, options.PartitionCount, options.TypePrefix);
-        _logger = logger;
+        _logger = context.LoggerFactory.CreateLogger<NatsQueueAdapter>();
         _receiverFactory = receiverFactory;
         _lifetimeToken = lifetimeToken;
     }

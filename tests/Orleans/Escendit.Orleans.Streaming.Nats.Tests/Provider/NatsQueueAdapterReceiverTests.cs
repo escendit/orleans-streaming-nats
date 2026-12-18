@@ -17,7 +17,6 @@ using global::Orleans.Serialization;
 using global::Orleans.Streams;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using NATS.Client.Core;
 using NATS.Client.JetStream.Models;
 using Xunit;
@@ -25,7 +24,7 @@ using Xunit;
 /// <summary>
 /// Tests for <see cref="NatsQueueAdapterReceiver"/>, with a fake JetStream consumer and a fake clock.
 /// </summary>
-public class NatsQueueAdapterReceiverTests
+public sealed class NatsQueueAdapterReceiverTests : IDisposable
 {
     private const string ProviderName = "nats";
     private const int Partition = 6;
@@ -43,8 +42,14 @@ public class NatsQueueAdapterReceiverTests
     private readonly FakeLogger<NatsQueueAdapterReceiver> _logger = new();
     private readonly NatsCloudEventFormatter _formatter = new();
     private readonly FakeCloudEventStreamIdMapper _streamIdMapper = new();
+    private readonly FakeLoggerFactory _loggerFactory = new();
 
     private FakeNatsPartitionConsumer Consumer => _client.Consumer;
+
+    /// <summary>
+    /// Disposes the fake logger factory.
+    /// </summary>
+    public void Dispose() => _loggerFactory.Dispose();
 
     /// <summary>
     /// <see cref="IQueueAdapterReceiver.Initialize(TimeSpan)"/> creates or binds the durable consumer of the
@@ -602,7 +607,7 @@ public class NatsQueueAdapterReceiverTests
         var redelivery = new FakeNatsMessageAcknowledger();
         Consumer.Enqueue(BinaryMessage(1, acknowledger: firstDelivery), BinaryMessage(2, acknowledger: second));
         Consumer.Enqueue(BinaryMessage(1, numDelivered: 2, acknowledger: redelivery));
-        IQueueCache cache = new SimpleQueueCache(100, NullLogger.Instance);
+        IQueueCache cache = new SimpleQueueCache(100, _loggerFactory.CreateLogger(nameof(SimpleQueueCache)));
         var fetched = await FetchAsync(receiver);
         cache.AddToCache(fetched);
         cache.AddToCache(await FetchAsync(receiver));
@@ -789,14 +794,15 @@ public class NatsQueueAdapterReceiverTests
 
     private NatsQueueAdapterReceiver CreateReceiver(NatsStreamOptions? options = null) =>
         new(
-            ProviderName,
+            new NatsStreamProviderContext(
+                ProviderName,
+                options ?? new NatsStreamOptions(),
+                _streamIdMapper,
+                _formatter,
+                _timeProvider,
+                _loggerFactory.Add(_logger)),
             Partition,
-            options ?? new NatsStreamOptions(),
-            _client,
-            _streamIdMapper,
-            _formatter,
-            _timeProvider,
-            _logger);
+            _client);
 
     private async Task<NatsQueueAdapterReceiver> CreateInitializedReceiverAsync(NatsStreamOptions? options = null)
     {

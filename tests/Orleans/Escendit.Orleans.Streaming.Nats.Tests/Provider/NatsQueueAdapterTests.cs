@@ -19,7 +19,7 @@ using Xunit;
 /// <summary>
 /// Tests for the publish path of <see cref="NatsQueueAdapter"/>.
 /// </summary>
-public class NatsQueueAdapterTests
+public sealed class NatsQueueAdapterTests : IDisposable
 {
     private const string ProviderName = "nats";
     private const string EventId = "evt-0001";
@@ -46,6 +46,12 @@ public class NatsQueueAdapterTests
     private readonly FakeLogger<NatsQueueAdapterReceiver> _receiverLogger = new();
     private readonly FakeNatsJetStreamConsumerClient _consumerClient = new();
     private readonly NatsPartitionQueueMapper _queueMapper = new(ProviderName, NatsStreamOptions.DefaultPartitionCount);
+    private readonly FakeLoggerFactory _loggerFactory = new();
+
+    /// <summary>
+    /// Disposes the fake logger factory.
+    /// </summary>
+    public void Dispose() => _loggerFactory.Dispose();
 
     /// <summary>
     /// A batch with an item that isn't a CloudEvent is rejected as a whole: not even the valid item before it is
@@ -562,26 +568,17 @@ public class NatsQueueAdapterTests
         ICloudEventStreamIdMapper? streamIdMapper = null,
         CancellationToken? lifetimeToken = null)
     {
-        options ??= new NatsStreamOptions();
-        streamIdMapper ??= new DefaultCloudEventStreamIdMapper();
-        var formatter = new NatsCloudEventFormatter();
-        var receiverFactory = new NatsQueueAdapterReceiverFactory(
+        var context = new NatsStreamProviderContext(
             ProviderName,
-            options,
-            _queueMapper,
-            _consumerClient,
-            streamIdMapper,
-            formatter,
+            options ?? new NatsStreamOptions(),
+            streamIdMapper ?? new DefaultCloudEventStreamIdMapper(),
+            new NatsCloudEventFormatter(),
             new FakeTimeProvider(),
-            _receiverLogger);
+            _loggerFactory.Add(_logger).Add(_receiverLogger));
         return new(
-            ProviderName,
-            options,
+            context,
             _publisher,
-            streamIdMapper,
-            formatter,
-            receiverFactory,
-            _logger,
+            new NatsQueueAdapterReceiverFactory(context, _queueMapper, _consumerClient),
             lifetimeToken ?? TestContext.Current.CancellationToken);
     }
 

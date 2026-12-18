@@ -13,12 +13,18 @@ using Xunit;
 /// <summary>
 /// Tests for <see cref="NatsQueueAdapterReceiverFactory"/>, with a fake consumer client.
 /// </summary>
-public class NatsQueueAdapterReceiverFactoryTests
+public sealed class NatsQueueAdapterReceiverFactoryTests : IDisposable
 {
     private const string ProviderName = "nats";
 
     private readonly FakeNatsJetStreamConsumerClient _consumerClient = new();
     private readonly NatsPartitionQueueMapper _queueMapper = new(ProviderName, NatsStreamOptions.DefaultPartitionCount);
+    private readonly FakeLoggerFactory _loggerFactory = new();
+
+    /// <summary>
+    /// Disposes the fake logger factory.
+    /// </summary>
+    public void Dispose() => _loggerFactory.Dispose();
 
     /// <summary>
     /// The receiver of a queue consumes the partition of the queue, through the durable consumer of that partition.
@@ -50,25 +56,15 @@ public class NatsQueueAdapterReceiverFactoryTests
         Assert.Throws<ArgumentException>(() => factory.Create(QueueId.GetQueueId("other", 6, 0)));
     }
 
-    /// <summary>
-    /// The provider name names the receivers in their logs, so it can't be empty.
-    /// </summary>
-    [Fact]
-    public void EmptyProviderNameThrows()
-    {
-        Assert.Throws<ArgumentException>(() => CreateFactory(providerName: string.Empty));
-    }
-
-    private NatsQueueAdapterReceiverFactory CreateFactory(
-        NatsStreamOptions? options = null,
-        string providerName = ProviderName) =>
+    private NatsQueueAdapterReceiverFactory CreateFactory(NatsStreamOptions? options = null) =>
         new(
-            providerName,
-            options ?? new NatsStreamOptions(),
+            new NatsStreamProviderContext(
+                ProviderName,
+                options ?? new NatsStreamOptions(),
+                new DefaultCloudEventStreamIdMapper(),
+                new NatsCloudEventFormatter(),
+                new FakeTimeProvider(),
+                _loggerFactory),
             _queueMapper,
-            _consumerClient,
-            new DefaultCloudEventStreamIdMapper(),
-            new NatsCloudEventFormatter(),
-            new FakeTimeProvider(),
-            new FakeLogger<NatsQueueAdapterReceiver>());
+            _consumerClient);
 }
