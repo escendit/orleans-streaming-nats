@@ -1,0 +1,175 @@
+{
+  "skills": [
+    {
+      "name": "orleans",
+      "repository": "managedcode/dotnet-skills",
+      "tag": "catalog-v2026.12.6.0",
+      "sha": "066b68af2c22e36803622e6fd733435cbda5d07c",
+      "path": "catalog/Frameworks/Orleans/skills/orleans",
+      "license": "MIT"
+    },
+    {
+      "name": "code-review",
+      "repository": "managedcode/dotnet-skills",
+      "tag": "catalog-v2026.12.6.0",
+      "sha": "066b68af2c22e36803622e6fd733435cbda5d07c",
+      "path": "catalog/Platform/Code-Review/skills/code-review",
+      "license": "MIT"
+    },
+    {
+      "name": "code-analysis",
+      "repository": "managedcode/dotnet-skills",
+      "tag": "catalog-v2026.12.6.0",
+      "sha": "066b68af2c22e36803622e6fd733435cbda5d07c",
+      "path": "catalog/Tools/Code-Analysis/skills/code-analysis",
+      "license": "MIT"
+    },
+    {
+      "name": "analyzer-config",
+      "repository": "managedcode/dotnet-skills",
+      "tag": "catalog-v2026.12.6.0",
+      "sha": "066b68af2c22e36803622e6fd733435cbda5d07c",
+      "path": "catalog/Tools/Analyzer-Config/skills/analyzer-config",
+      "license": "MIT"
+    },
+    {
+      "name": "quality-ci",
+      "repository": "managedcode/dotnet-skills",
+      "tag": "catalog-v2026.12.6.0",
+      "sha": "066b68af2c22e36803622e6fd733435cbda5d07c",
+      "path": "catalog/Tools/Quality-CI/skills/quality-ci",
+      "license": "MIT"
+    },
+    {
+      "name": "coverlet",
+      "repository": "managedcode/dotnet-skills",
+      "tag": "catalog-v2026.12.6.0",
+      "sha": "066b68af2c22e36803622e6fd733435cbda5d07c",
+      "path": "catalog/Testing/Coverlet/skills/coverlet",
+      "license": "MIT"
+    },
+    {
+      "name": "reportgenerator",
+      "repository": "managedcode/dotnet-skills",
+      "tag": "catalog-v2026.12.6.0",
+      "sha": "066b68af2c22e36803622e6fd733435cbda5d07c",
+      "path": "catalog/Tools/ReportGenerator/skills/reportgenerator",
+      "license": "MIT"
+    },
+    {
+      "name": "dotnet-test",
+      "kind": "plugin",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-test",
+      "license": "MIT"
+    },
+    {
+      "name": "analyzing-dotnet-performance",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-diag/skills/analyzing-dotnet-performance",
+      "license": "MIT"
+    },
+    {
+      "name": "microbenchmarking",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-diag/skills/microbenchmarking",
+      "license": "MIT"
+    },
+    {
+      "name": "optimizing-dotnet-performance",
+      "kind": "agent",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-diag/agents/optimizing-dotnet-performance.agent.md",
+      "license": "MIT"
+    },
+    {
+      "name": "build-perf-baseline",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/build-perf-baseline",
+      "license": "MIT"
+    },
+    {
+      "name": "build-perf-diagnostics",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/build-perf-diagnostics",
+      "license": "MIT"
+    },
+    {
+      "name": "incremental-build",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/incremental-build",
+      "license": "MIT"
+    },
+    {
+      "name": "build-parallelism",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/build-parallelism",
+      "license": "MIT"
+    },
+    {
+      "name": "eval-performance",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/eval-performance",
+      "license": "MIT"
+    },
+    {
+      "name": "check-bin-obj-clash",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/check-bin-obj-clash",
+      "license": "MIT"
+    },
+    {
+      "name": "copy-to-output-directory",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/copy-to-output-directory",
+      "license": "MIT"
+    },
+    {
+      "name": "eliminate-redundant-restores",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/eliminate-redundant-restores",
+      "license": "MIT"
+    },
+    {
+      "name": "resolve-project-references",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/skills/resolve-project-references",
+      "license": "MIT"
+    },
+    {
+      "name": "build-perf",
+      "kind": "agent",
+      "repository": "dotnet/skills",
+      "ref": "main",
+      "sha": "be664fd4c036057473bf46a31023b243a45e00d4",
+      "path": "plugins/dotnet-msbuild/agents/build-perf.agent.md",
+      "license": "MIT"
+    }
+  ]
+}
