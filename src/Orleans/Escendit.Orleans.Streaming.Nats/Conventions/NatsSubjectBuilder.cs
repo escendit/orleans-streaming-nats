@@ -139,19 +139,31 @@ internal sealed class NatsSubjectBuilder
             $"{SubjectPrefix}.{partition}.{organization}.{eventType}.{subject}");
     }
 
+    /// <summary>
+    /// Describes why a type prefix is invalid.
+    /// </summary>
+    /// <param name="typePrefix">The type prefix.</param>
+    /// <returns>The reason, such as <c>must end with '.'</c> or <c>has a token that is empty</c>, or
+    /// <see langword="null"/> if the type prefix is one or more valid subject tokens followed by <c>.</c>.</returns>
+    internal static string? GetTypePrefixViolation(string typePrefix)
+    {
+        if (!typePrefix.EndsWith(SubjectToken.Separator))
+        {
+            return "must end with '.'";
+        }
+
+        var violation = SubjectToken.GetSubjectViolation(typePrefix.AsSpan()[..^1]);
+        return violation is null ? null : $"has a token that {violation}";
+    }
+
     private static void ThrowIfInvalidTypePrefix(string typePrefix)
     {
         ArgumentNullException.ThrowIfNull(typePrefix);
 
-        if (!typePrefix.EndsWith(SubjectToken.Separator))
-        {
-            throw new ArgumentException($"Type prefix '{typePrefix}' must end with '.'.", nameof(typePrefix));
-        }
-
-        var violation = SubjectToken.GetSubjectViolation(typePrefix.AsSpan()[..^1]);
+        var violation = GetTypePrefixViolation(typePrefix);
         if (violation is not null)
         {
-            throw new ArgumentException($"Type prefix '{typePrefix}' has a token that {violation}.", nameof(typePrefix));
+            throw new ArgumentException($"Type prefix '{typePrefix}' {violation}.", nameof(typePrefix));
         }
     }
 
