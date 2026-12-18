@@ -4,7 +4,7 @@
 namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 /// <summary>
-/// A CloudEvent attribute that the envelope requires, and what is wrong with it.
+/// A CloudEvent attribute that the envelope checks, and what is wrong with it.
 /// </summary>
 /// <param name="AttributeName">The name of the attribute, for example <c>partitionkey</c>.</param>
 /// <param name="Kind">What is wrong with the attribute.</param>
