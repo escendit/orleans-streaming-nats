@@ -67,6 +67,8 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     private readonly TimeSpan _ackWait;
     private readonly TimeSpan[] _backOff;
     private readonly INatsJetStreamConsumerClient _consumerClient;
+    private readonly NatsDeadLetterPublisher _deadLetters;
+    private readonly int _maxDeliver;
     private readonly ICloudEventStreamIdMapper _streamIdMapper;
     private readonly NatsCloudEventFormatter _formatter;
     private readonly TimeProvider _timeProvider;
@@ -87,15 +89,18 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// of the in-progress acks, and the logger factory.</param>
     /// <param name="partition">The partition of the queue. Must not be negative.</param>
     /// <param name="consumerClient">Creates and binds the durable consumer.</param>
+    /// <param name="publisher">Publishes the messages the receiver moves to the dead-letter stream.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="partition"/> is negative.</exception>
     public NatsQueueAdapterReceiver(
         NatsStreamProviderContext context,
         int partition,
-        INatsJetStreamConsumerClient consumerClient)
+        INatsJetStreamConsumerClient consumerClient,
+        INatsJetStreamPublisher publisher)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(consumerClient);
+        ArgumentNullException.ThrowIfNull(publisher);
 
         var options = context.Options;
         _providerName = context.Name;
@@ -105,6 +110,8 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         _ackWait = options.AckWait;
         _backOff = [.. options.BackOff];
         _consumerClient = consumerClient;
+        _deadLetters = new(publisher, options.DeadLetterStreamName, options.DeadLetterSubjectPrefix);
+        _maxDeliver = options.MaxDeliver;
         _streamIdMapper = context.StreamIdMapper;
         _formatter = context.Formatter;
         _timeProvider = context.TimeProvider;
@@ -196,14 +203,42 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         // none of them reaches Orleans, so none may be kept alive by in-progress acks.
         var containers = new List<IBatchContainer>(messages.Count);
         var fetched = new List<(ulong StreamSequence, PendingMessage Pending)>(messages.Count);
+        var deadLetters = new List<(NatsReceivedMessage Message, string Reason)>();
         foreach (var message in messages)
         {
-            if (ToContainer(message) is { } container)
+            var converted = Convert(message);
+            if (converted.Container is { } container)
             {
                 containers.Add(container);
                 fetched.Add((
                     message.StreamSequence,
                     new(container.SequenceToken, message.Acknowledger, message.NumDelivered, _timeProvider.GetUtcNow())));
+            }
+            else if (converted.DeadLetterReason is { } reason)
+            {
+                deadLetters.Add((message, reason));
+            }
+        }
+
+        // The dead letters are moved before the fetched messages become pending: if a move is cancelled, none of
+        // them reaches Orleans, and JetStream delivers all of them again after their ack wait.
+        if (deadLetters.Count > 0)
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+            try
+            {
+                foreach (var (message, reason) in deadLetters)
+                {
+                    await DeadLetterAsync(message, reason, linked.Token);
+                    if (_stopped)
+                    {
+                        return [];
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+            {
+                return [];
             }
         }
 
@@ -284,7 +319,11 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         return consumer;
     }
 
-    private NatsBatchContainer? ToContainer(NatsReceivedMessage message)
+    /// <summary>
+    /// Converts a fetched message: to a container for Orleans, to a dead letter with its reason, or to neither, when
+    /// the message is left unacked for JetStream to deliver again.
+    /// </summary>
+    private Conversion Convert(NatsReceivedMessage message)
     {
         // Counted before the conversion, so a redelivered message that can't be converted is counted too.
         if (message.NumDelivered > 1)
@@ -306,7 +345,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             NatsStreamingTelemetry.SetError(activity, failure.Kind.ToString());
             LeaveUnacked(message);
             LogUndecodable(_providerName, ConsumerName, message.StreamSequence, failure.Kind, failure.Name);
-            return null;
+            return default;
         }
 
         var cloudEvent = decoded.CloudEvent;
@@ -321,10 +360,42 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             NatsStreamingTelemetry.SetError(activity, "mapping");
             LeaveUnacked(message);
             LogUnmappable(_providerName, ConsumerName, message.StreamSequence, cloudEvent.Id);
-            return null;
+            return default;
         }
 
-        return new NatsBatchContainer(streamId, NextToken(message.StreamSequence), cloudEvent);
+        if (message.NumDelivered > (ulong)_maxDeliver)
+        {
+            // Delivered to Orleans MaxDeliver times already: the dead-letter publish of the last delivery failed, or
+            // the delivery was interrupted. The server doesn't limit the deliveries, so the provider does.
+            return new(Container: null, NatsDeadLetter.DeliveryFailedReason);
+        }
+
+        return new(new NatsBatchContainer(streamId, NextToken(message.StreamSequence), cloudEvent), DeadLetterReason: null);
+    }
+
+    /// <summary>
+    /// Moves a message to the dead-letter stream, and terminates it once the dead-letter stream holds it. If the
+    /// publish fails, the message isn't terminated, so JetStream delivers it again.
+    /// </summary>
+    private async Task DeadLetterAsync(NatsReceivedMessage message, string reason, CancellationToken cancellationToken)
+    {
+        var result = await _deadLetters.PublishAsync(message, reason, ConsumerName, cancellationToken);
+        if (result.Failure is { } failure)
+        {
+            LogDeadLetterFailed(failure, _providerName, ConsumerName, message.StreamSequence, message.NumDelivered, reason);
+            return;
+        }
+
+        _metrics.RecordDeadLettered(ConsumerName, reason);
+        LogDeadLettered(_providerName, ConsumerName, message.StreamSequence, message.NumDelivered, reason);
+        try
+        {
+            await message.Acknowledger.TermAsync(cancellationToken);
+        }
+        catch (NatsException exception)
+        {
+            LogTermFailed(exception, _providerName, ConsumerName, message.StreamSequence);
+        }
     }
 
     /// <summary>
@@ -400,6 +471,13 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         var index = numDelivered == 0 ? 0 : (int)Math.Min(numDelivered - 1, (ulong)(_backOff.Length - 1));
         return _backOff[index];
     }
+
+    /// <summary>
+    /// A converted message: a container for Orleans, or the reason to move it to the dead-letter stream, or neither.
+    /// </summary>
+    /// <param name="Container">The container, or <see langword="null"/>.</param>
+    /// <param name="DeadLetterReason">The dead-letter reason, or <see langword="null"/>.</param>
+    private readonly record struct Conversion(NatsBatchContainer? Container, string? DeadLetterReason);
 
     /// <summary>
     /// A message the receiver handed to Orleans and hasn't acked yet.

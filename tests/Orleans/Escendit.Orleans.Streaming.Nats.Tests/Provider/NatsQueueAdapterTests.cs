@@ -682,7 +682,7 @@ public sealed class NatsQueueAdapterTests : IDisposable
         return new(
             context,
             _publisher,
-            new NatsQueueAdapterReceiverFactory(context, _queueMapper, _consumerClient),
+            new NatsQueueAdapterReceiverFactory(context, _queueMapper, _consumerClient, _publisher),
             lifetimeToken ?? TestContext.Current.CancellationToken);
     }
 

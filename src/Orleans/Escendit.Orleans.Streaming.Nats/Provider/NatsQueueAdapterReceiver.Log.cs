@@ -81,4 +81,63 @@ internal sealed partial class NatsQueueAdapterReceiver
         string providerName,
         string consumerName,
         ulong streamSequence);
+
+    /// <summary>
+    /// Logs a message moved to the dead-letter stream.
+    /// </summary>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="consumerName">The consumer name.</param>
+    /// <param name="streamSequence">The stream sequence of the message.</param>
+    /// <param name="numDelivered">How many times the message was delivered.</param>
+    /// <param name="reason">Why the message was dead-lettered.</param>
+    [LoggerMessage(
+        EventId = 16,
+        Level = LogLevel.Warning,
+        Message = "NATS stream provider '{ProviderName}' consumer '{ConsumerName}' moved message {StreamSequence} to the dead-letter stream after {NumDelivered} deliveries ({Reason}).")]
+    private partial void LogDeadLettered(
+        string providerName,
+        string consumerName,
+        ulong streamSequence,
+        ulong numDelivered,
+        string reason);
+
+    /// <summary>
+    /// Logs a message that couldn't be moved to the dead-letter stream, and isn't terminated: JetStream delivers it
+    /// again.
+    /// </summary>
+    /// <param name="exception">Why the dead-letter stream doesn't hold the message.</param>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="consumerName">The consumer name.</param>
+    /// <param name="streamSequence">The stream sequence of the message.</param>
+    /// <param name="numDelivered">How many times the message was delivered.</param>
+    /// <param name="reason">Why the message was to be dead-lettered.</param>
+    [LoggerMessage(
+        EventId = 17,
+        Level = LogLevel.Error,
+        Message = "NATS stream provider '{ProviderName}' consumer '{ConsumerName}' couldn't move message {StreamSequence} to the dead-letter stream after {NumDelivered} deliveries ({Reason}); it stays in the stream and will be delivered again.")]
+    private partial void LogDeadLetterFailed(
+        Exception exception,
+        string providerName,
+        string consumerName,
+        ulong streamSequence,
+        ulong numDelivered,
+        string reason);
+
+    /// <summary>
+    /// Logs a term that failed: the message is in the dead-letter stream, but JetStream delivers it again, and it's
+    /// dead-lettered again.
+    /// </summary>
+    /// <param name="exception">The exception.</param>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="consumerName">The consumer name.</param>
+    /// <param name="streamSequence">The stream sequence of the message.</param>
+    [LoggerMessage(
+        EventId = 18,
+        Level = LogLevel.Warning,
+        Message = "NATS stream provider '{ProviderName}' consumer '{ConsumerName}' couldn't terminate dead-lettered message {StreamSequence}; it will be delivered and dead-lettered again.")]
+    private partial void LogTermFailed(
+        Exception exception,
+        string providerName,
+        string consumerName,
+        ulong streamSequence);
 }

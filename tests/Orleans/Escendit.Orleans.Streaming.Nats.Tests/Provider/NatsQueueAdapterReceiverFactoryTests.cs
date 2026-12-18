@@ -68,5 +68,6 @@ public sealed class NatsQueueAdapterReceiverFactoryTests : IDisposable
                 _loggerFactory,
                 new NatsStreamingMetrics(ProviderName, NatsStreamOptions.DefaultStreamName, meterFactory: null)),
             _queueMapper,
-            _consumerClient);
+            _consumerClient,
+            new FakeNatsJetStreamPublisher());
 }

@@ -146,7 +146,7 @@ internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
             new NatsQueueAdapter(
                 Context,
                 _publisher,
-                new NatsQueueAdapterReceiverFactory(Context, _queueMapper, _consumerClient),
+                new NatsQueueAdapterReceiverFactory(Context, _queueMapper, _consumerClient, _publisher),
                 _lifetimeToken));
 
     /// <inheritdoc />

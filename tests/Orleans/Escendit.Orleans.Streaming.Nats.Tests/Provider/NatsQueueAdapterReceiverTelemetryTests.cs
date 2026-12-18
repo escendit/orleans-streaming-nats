@@ -311,7 +311,8 @@ public sealed class NatsQueueAdapterReceiverTelemetryTests : IDisposable
                 _loggerFactory,
                 _meterFactory.CreateMetrics(ProviderName, options.StreamName)),
             Partition,
-            _client);
+            _client,
+            new FakeNatsJetStreamPublisher());
         try
         {
             await receiver.Initialize(InitializeTimeout, TestContext.Current.CancellationToken);

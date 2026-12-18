@@ -14,6 +14,7 @@ internal sealed class NatsQueueAdapterReceiverFactory
     private readonly NatsStreamProviderContext _context;
     private readonly NatsPartitionQueueMapper _queueMapper;
     private readonly INatsJetStreamConsumerClient _consumerClient;
+    private readonly INatsJetStreamPublisher _publisher;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NatsQueueAdapterReceiverFactory"/> class.
@@ -21,19 +22,23 @@ internal sealed class NatsQueueAdapterReceiverFactory
     /// <param name="context">The provider-wide services the receivers share.</param>
     /// <param name="queueMapper">The queue mapper of the provider: gives the partition of a queue.</param>
     /// <param name="consumerClient">Creates and binds the durable consumers of the receivers.</param>
+    /// <param name="publisher">Publishes the messages the receivers move to the dead-letter stream.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public NatsQueueAdapterReceiverFactory(
         NatsStreamProviderContext context,
         NatsPartitionQueueMapper queueMapper,
-        INatsJetStreamConsumerClient consumerClient)
+        INatsJetStreamConsumerClient consumerClient,
+        INatsJetStreamPublisher publisher)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(queueMapper);
         ArgumentNullException.ThrowIfNull(consumerClient);
+        ArgumentNullException.ThrowIfNull(publisher);
 
         _context = context;
         _queueMapper = queueMapper;
         _consumerClient = consumerClient;
+        _publisher = publisher;
     }
 
     /// <summary>
@@ -43,5 +48,5 @@ internal sealed class NatsQueueAdapterReceiverFactory
     /// <returns>A receiver for the partition of the queue, not yet initialized.</returns>
     /// <exception cref="ArgumentException"><paramref name="queueId"/> isn't a queue of this provider.</exception>
     public NatsQueueAdapterReceiver Create(QueueId queueId) =>
-        new(_context, _queueMapper.GetPartition(queueId), _consumerClient);
+        new(_context, _queueMapper.GetPartition(queueId), _consumerClient, _publisher);
 }
