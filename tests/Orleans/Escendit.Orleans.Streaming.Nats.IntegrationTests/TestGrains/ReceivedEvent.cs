@@ -4,6 +4,7 @@
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
 
 using CloudNative.CloudEvents;
+using global::Orleans.Streams;
 
 /// <summary>
 /// An event a consumer received.
@@ -12,4 +13,11 @@ using CloudNative.CloudEvents;
 /// <param name="CloudEvent">The event.</param>
 /// <param name="ActivationId">The activation that received the event.</param>
 /// <param name="Silo">The silo the activation runs on.</param>
-public sealed record ReceivedEvent(string Consumer, CloudEvent CloudEvent, string ActivationId, string Silo);
+/// <param name="Token">The sequence token Orleans delivered the event with, if the consumer records it. Each JetStream
+/// delivery of a message gets its own token, while Orleans retries a delivery with the same one.</param>
+public sealed record ReceivedEvent(
+    string Consumer,
+    CloudEvent CloudEvent,
+    string ActivationId,
+    string Silo,
+    StreamSequenceToken? Token = null);

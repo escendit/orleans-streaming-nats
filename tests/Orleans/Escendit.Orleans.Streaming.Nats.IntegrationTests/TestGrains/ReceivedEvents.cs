@@ -36,7 +36,7 @@ public sealed class ReceivedEvents
             }
 
             events.Add(received);
-            foreach (var waiter in _waiters.Where(waiter => waiter.Consumer == received.Consumer && waiter.Count <= events.Count).ToList())
+            foreach (var waiter in _waiters.Where(waiter => waiter.Consumer == received.Consumer && waiter.IsSatisfied(events)).ToList())
             {
                 _waiters.Remove(waiter);
                 completed.Add((waiter.Completion, [.. events]));
@@ -56,22 +56,58 @@ public sealed class ReceivedEvents
     /// <param name="count">The number of events.</param>
     /// <param name="cancellationToken">Cancels the wait.</param>
     /// <returns>The events the consumer has received, in the order it received them.</returns>
-    public async Task<IReadOnlyList<ReceivedEvent>> WaitForAsync(string consumer, int count, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<ReceivedEvent>> WaitForAsync(string consumer, int count, CancellationToken cancellationToken) =>
+        WaitUntilAsync(consumer, events => events.Count >= count, cancellationToken);
+
+    /// <summary>
+    /// Waits until a consumer has received each of a set of events at least once. Unlike
+    /// <see cref="WaitForAsync(string, int, CancellationToken)"/>, duplicates don't count towards the set, so it suits
+    /// at-least-once delivery.
+    /// </summary>
+    /// <param name="consumer">The primary key of the consumer grain.</param>
+    /// <param name="ids">The IDs of the events.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns>The events the consumer has received, in the order it received them, duplicates included.</returns>
+    public Task<IReadOnlyList<ReceivedEvent>> WaitForIdsAsync(
+        string consumer,
+        IReadOnlyCollection<string> ids,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+
+        return WaitUntilAsync(
+            consumer,
+            events => ids.All(id => events.Any(received => received.CloudEvent.Id == id)),
+            cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<ReceivedEvent>> WaitUntilAsync(
+        string consumer,
+        Func<List<ReceivedEvent>, bool> isSatisfied,
+        CancellationToken cancellationToken)
     {
         TaskCompletionSource<IReadOnlyList<ReceivedEvent>> completion;
         lock (_lock)
         {
-            if (_received.TryGetValue(consumer, out var events) && events.Count >= count)
+            if (!_received.TryGetValue(consumer, out var events))
+            {
+                events = [];
+            }
+
+            if (isSatisfied(events))
             {
                 return [.. events];
             }
 
             completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            _waiters.Add(new(consumer, count, completion));
+            _waiters.Add(new(consumer, isSatisfied, completion));
         }
 
         return await completion.Task.WaitAsync(cancellationToken);
     }
 
-    private sealed record Waiter(string Consumer, int Count, TaskCompletionSource<IReadOnlyList<ReceivedEvent>> Completion);
+    private sealed record Waiter(
+        string Consumer,
+        Func<List<ReceivedEvent>, bool> IsSatisfied,
+        TaskCompletionSource<IReadOnlyList<ReceivedEvent>> Completion);
 }

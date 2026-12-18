@@ -4,13 +4,16 @@
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.EndToEnd;
 
 using System.Globalization;
+using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
 using global::Orleans.TestingHost;
+using NATS.Client.JetStream;
 using Xunit;
 
 /// <summary>
 /// End-to-end tests of the lifecycle of silos and consumers: delivery to consumers on either of two silos, delivery
-/// after a silo stops, and delivery to a consumer after it is deactivated and reactivated.
+/// after a silo stops, delivery to a consumer after it is deactivated and reactivated, and delivery after the only
+/// silo restarts.
 /// </summary>
 public sealed class LifecycleTests
 {
@@ -117,6 +120,89 @@ public sealed class LifecycleTests
         Assert.NotEqual(received[0].ActivationId, received[1].ActivationId);
     }
 
+    /// <summary>
+    /// When the only silo restarts in the middle of a stream, the durable consumers resume where they left off, and no
+    /// event is lost: the events delivered before the restart but not acked yet, the events published while no silo
+    /// runs, and the events published after the restart all reach their consumers at least once. Duplicates are
+    /// allowed.
+    /// </summary>
+    /// <remarks>
+    /// The consumers subscribe implicitly (<see cref="ImplicitEventConsumerGrain"/>): an explicit subscription lives in
+    /// memory grain storage, which the restart clears. The events published while no silo runs go straight to
+    /// JetStream, so only the durable consumers can deliver them.
+    /// </remarks>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task DurableConsumersResumeWithoutLosingEventsAfterSiloRestarts()
+    {
+        const int partitionCount = 2;
+        string[] aggregates = ["order-1", "order-2", "order-3"];
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+        await using var connection = _nats.Connect();
+        var jetStream = new NatsJSContext(connection);
+        await NatsTestStream.CreateAsync(jetStream, names, cancellationToken);
+        var received = new ReceivedEvents();
+        Action<NatsStreamOptions> configure = options =>
+        {
+            options.PartitionCount = partitionCount;
+            options.BackOff = [TimeSpan.FromSeconds(1)];
+        };
+        var beforeRestart = CreateRestartedEvents(aggregates, "before-a")
+            .Concat(CreateRestartedEvents(aggregates, "before-b"))
+            .ToList();
+        var whileStopped = CreateRestartedEvents(aggregates, "stopped");
+        var afterRestart = CreateRestartedEvents(aggregates, "after");
+
+        var siloBeforeRestart = await PublishUntilFirstReceivedAsync(names, received, configure, beforeRestart, cancellationToken);
+        await PublishToJetStreamAsync(jetStream, names, whileStopped, partitionCount, cancellationToken);
+        await using var restarted = await NatsTestCluster.DeployAsync(
+            _nats,
+            names,
+            cancellationToken,
+            configure: configure,
+            received: received);
+        await restarted.Producer.PublishAsync(afterRestart);
+
+        var published = beforeRestart.Concat(whileStopped).Concat(afterRestart).ToList();
+        foreach (var aggregate in published.GroupBy(testEvent => ImplicitConsumerKey(names, testEvent)))
+        {
+            var expected = aggregate.Select(testEvent => testEvent.Id).ToHashSet(StringComparer.Ordinal);
+            var events = await received.WaitForIdsAsync(aggregate.Key, expected, cancellationToken);
+            Assert.Empty(expected.Except(events.Select(e => e.CloudEvent.Id!), StringComparer.Ordinal));
+            Assert.Contains(events, e => e.Silo != siloBeforeRestart);
+        }
+    }
+
+    /// <summary>
+    /// Publishes events straight to JetStream, in binary content mode, on the subjects the provider would use.
+    /// </summary>
+    private static async Task PublishToJetStreamAsync(
+        NatsJSContext jetStream,
+        NatsTestNames names,
+        IEnumerable<TestEvent> events,
+        int partitionCount,
+        CancellationToken cancellationToken)
+    {
+        foreach (var testEvent in events)
+        {
+            var ack = await jetStream.PublishAsync(
+                names.SubjectOf(testEvent, partitionCount),
+                TestCloudEvents.CreateBinaryModeBody(testEvent),
+                headers: TestCloudEvents.CreateBinaryModeHeaders(testEvent),
+                cancellationToken: cancellationToken);
+            ack.EnsureSuccess();
+        }
+    }
+
+    private static List<TestEvent> CreateRestartedEvents(IEnumerable<string> aggregates, string batch) =>
+        aggregates
+            .Select(aggregate => TestEvent.Restarted($"evt-{batch}-{aggregate}", aggregate))
+            .ToList();
+
+    private static string ImplicitConsumerKey(NatsTestNames names, TestEvent testEvent) =>
+        EventConsumerGrain.CreateKey(names.Provider, testEvent.StreamNamespace, testEvent.StreamKey);
+
     private static async Task<IEventConsumerGrain> SubscribeOnSiloAsync(
         NatsTestCluster cluster,
         TestEvent testEvent,
@@ -134,5 +220,28 @@ public sealed class LifecycleTests
 
         Assert.Equal(target, await consumer.GetSiloAsync());
         return consumer;
+    }
+
+    /// <summary>
+    /// Starts a cluster, publishes events through it, and stops it once the first event reaches its consumer, so the
+    /// silo stops in the middle of the stream.
+    /// </summary>
+    /// <returns>The silo the first event was delivered on.</returns>
+    private async Task<string> PublishUntilFirstReceivedAsync(
+        NatsTestNames names,
+        ReceivedEvents received,
+        Action<NatsStreamOptions> configure,
+        List<TestEvent> events,
+        CancellationToken cancellationToken)
+    {
+        await using var cluster = await NatsTestCluster.DeployAsync(
+            _nats,
+            names,
+            cancellationToken,
+            configure: configure,
+            received: received);
+        await cluster.Producer.PublishAsync(events);
+        var first = await received.WaitForAsync(ImplicitConsumerKey(names, events[0]), 1, cancellationToken);
+        return first[0].Silo;
     }
 }
