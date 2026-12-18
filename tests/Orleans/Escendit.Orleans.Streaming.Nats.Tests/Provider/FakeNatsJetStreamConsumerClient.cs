@@ -38,20 +38,43 @@ internal sealed class FakeNatsJetStreamConsumerClient : INatsJetStreamConsumerCl
     /// <value>The exception.</value>
     public Exception Exception { get; set; } = new InvalidOperationException("The consumer can't be created.");
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the next create waits until it is cancelled, and then throws
+    /// <see cref="OperationCanceledException"/>.
+    /// </summary>
+    /// <value><see langword="true"/> to block the next create.</value>
+    public bool BlockNextCreate { get; set; }
+
+    /// <summary>
+    /// Gets a value indicating whether a blocked create has started. A create blocks synchronously, so this is set
+    /// as soon as the call that creates returns its task.
+    /// </summary>
+    /// <value><see langword="true"/> once a blocked create has started.</value>
+    public bool BlockedCreateStarted { get; private set; }
+
     /// <inheritdoc />
-    public ValueTask<INatsPartitionConsumer> CreateOrUpdateConsumerAsync(
+    public async ValueTask<INatsPartitionConsumer> CreateOrUpdateConsumerAsync(
         string streamName,
         ConsumerConfig config,
         CancellationToken cancellationToken)
     {
         _created.Add(new(streamName, config));
+        if (BlockNextCreate)
+        {
+            BlockNextCreate = false;
+            var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var registration = cancellationToken.Register(() => blocked.TrySetCanceled(cancellationToken));
+            BlockedCreateStarted = true;
+            await blocked.Task;
+        }
+
         if (FailingCreates > 0)
         {
             FailingCreates--;
-            return ValueTask.FromException<INatsPartitionConsumer>(Exception);
+            throw Exception;
         }
 
-        return ValueTask.FromResult<INatsPartitionConsumer>(Consumer);
+        return Consumer;
     }
 
     /// <summary>

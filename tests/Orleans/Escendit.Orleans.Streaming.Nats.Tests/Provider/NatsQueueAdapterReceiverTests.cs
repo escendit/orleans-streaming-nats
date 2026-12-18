@@ -562,6 +562,33 @@ public class NatsQueueAdapterReceiverTests
     }
 
     /// <summary>
+    /// Shutdown cancels a consumer bind in flight on a fetch after a failed initialize, and the fetch then returns no
+    /// messages. The timeout only guards against a hang; the test waits for the fetch to complete, not for time to
+    /// pass.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = 30_000)]
+    public async Task ShutdownCancelsInFlightBindOnFetch()
+    {
+        using var receiver = CreateReceiver();
+        _client.FailingCreates = 1;
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => receiver.Initialize(InitializeTimeout, TestContext.Current.CancellationToken));
+        _client.BlockNextCreate = true;
+        var fetch = receiver.GetQueueMessagesAsync(QueueAdapterConstants.UNLIMITED_GET_QUEUE_MSG, TestContext.Current.CancellationToken);
+        var bindStarted = _client.BlockedCreateStarted;
+        var completedBeforeShutdown = fetch.IsCompleted;
+
+        await receiver.Shutdown(InitializeTimeout, TestContext.Current.CancellationToken);
+        var containers = await fetch.WaitAsync(TestContext.Current.CancellationToken);
+
+        Assert.True(bindStarted, "The bind didn't start.");
+        Assert.False(completedBeforeShutdown, "The bind didn't wait.");
+        Assert.Empty(containers);
+        Assert.Empty(Consumer.Fetches);
+    }
+
+    /// <summary>
     /// A redelivery goes through Orleans' <see cref="SimpleQueueCache"/> after the newer message it was overtaken by,
     /// and when the cache purges the containers, only the latest delivery of each message is acked.
     /// </summary>
@@ -582,7 +609,7 @@ public class NatsQueueAdapterReceiverTests
 
         var cursorResult = cache.TryGetCacheCursor(PlacedStream, fetched[0].SequenceToken);
         var read = new List<ulong>();
-        using (var cursor = Assert.IsAssignableFrom<IQueueCacheCursor>(cursorResult.Cursor))
+        using (var cursor = Assert.IsType<IQueueCacheCursor>(cursorResult.Cursor, exactMatch: false))
         {
             while (cursor.MoveNextWithResult().Kind == QueueCacheCursorMoveResultKind.Success)
             {
