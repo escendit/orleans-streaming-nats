@@ -1,0 +1,494 @@
+﻿// Licensed to the Escendit GmbH under one or more agreements.
+// The Escendit GmbH licenses this file to you under the Apache License 2.0.
+
+namespace Escendit.Orleans.Streaming.Nats.Tests.Provider;
+
+using System.Diagnostics;
+using System.Text.Json;
+using CloudNative.CloudEvents;
+using Escendit.Orleans.Streaming.Nats.CloudEvents;
+using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Mapping;
+using Escendit.Orleans.Streaming.Nats.Provider;
+using global::Orleans.Providers.Streams.Common;
+using global::Orleans.Runtime;
+using global::Orleans.Streams;
+using Microsoft.Extensions.Logging;
+using Xunit;
+
+/// <summary>
+/// Tests for the publish path of <see cref="NatsQueueAdapter"/>.
+/// </summary>
+public class NatsQueueAdapterTests
+{
+    private const string ProviderName = "nats";
+    private const string EventId = "evt-0001";
+    private const string Organization = "org-01";
+    private const string AggregateId = "order-12345";
+    private const string PlacedType = "com.escendit.sales.order.placed.v1";
+    private const string PlacedNamespace = "sales.order.placed.v1";
+    private const string PartitionKey = "org-01/sales/order/order-12345";
+    private const string ExpectedSubject = "events.6.org-01.sales.order.placed.v1.order-12345";
+    private const string Data = "{\"orderId\":\"order-12345\",\"total\":42.5}";
+    private const string ParentTraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+    private const string ExistingTraceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+    private const string TraceParentHeader = "ce-traceparent";
+    private const string TraceStateHeader = "ce-tracestate";
+    private const string MessageIdHeader = "Nats-Msg-Id";
+
+    private static readonly StreamId PlacedStream = StreamId.Create(PlacedNamespace, "org-01/order-12345");
+
+    private readonly FakeNatsJetStreamPublisher _publisher = new();
+    private readonly FakeLogger<NatsQueueAdapter> _logger = new();
+
+    /// <summary>
+    /// A batch with an item that isn't a CloudEvent is rejected as a whole: not even the valid item before it is
+    /// published.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task NonCloudEventItemThrowsAndPublishesNothing()
+    {
+        var adapter = CreateAdapter();
+        object[] batch = [CreateEvent(), "not a CloudEvent"];
+
+        await Assert.ThrowsAsync<ArgumentException>(() => adapter.QueueMessageBatchAsync(PlacedStream, batch, null, []));
+
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// A batch with an event whose envelope is invalid is rejected as a whole, and the message names the attribute.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task InvalidEnvelopeThrowsAndPublishesNothing()
+    {
+        var adapter = CreateAdapter();
+        var invalid = CreateEvent(id: "evt-0002");
+        invalid[CloudEventAttributes.PartitionKey] = null;
+
+        var exception = await Assert.ThrowsAsync<ArgumentException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(), invalid], null, []));
+
+        Assert.Contains(CloudEventAttributes.PartitionKey, exception.Message, StringComparison.Ordinal);
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// An event of another organization than the stream's is rejected, and nothing is published.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task OrganizationMismatchThrowsAndPublishesNothing()
+    {
+        var adapter = CreateAdapter();
+        var otherOrganization = CreateEvent(organization: "org-02", partitionKey: "org-02/sales/order/order-12345");
+
+        await Assert.ThrowsAsync<OrganizationMismatchException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(), otherOrganization], null, []));
+
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// An <c>order.paid</c> event sent to the <c>sales.order.placed.v1</c> stream is rejected, and nothing is
+    /// published. The message names both namespaces, but not the stream key.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task MappingMismatchThrowsAndPublishesNothing()
+    {
+        var adapter = CreateAdapter();
+        var paid = CreateEvent(type: "com.escendit.sales.order.paid.v1");
+
+        var exception = await Assert.ThrowsAsync<StreamMappingMismatchException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(), paid], null, []));
+
+        Assert.Contains(PlacedNamespace, exception.Message, StringComparison.Ordinal);
+        Assert.Contains("sales.order.paid.v1", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(AggregateId, exception.Message, StringComparison.Ordinal);
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// An event the stream ID mapper can't map, such as one with another type prefix, is rejected, and nothing is
+    /// published.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task UnmappableEventThrowsAndPublishesNothing()
+    {
+        var adapter = CreateAdapter();
+        var otherPrefix = CreateEvent(type: "com.other.sales.order.placed.v1");
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(), otherPrefix], null, []));
+
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// The event is published to its subject, in binary mode, with its <c>id</c> as <c>Nats-Msg-Id</c>.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task PublishedMessageHasSubjectHeadersAndMessageId()
+    {
+        var adapter = CreateAdapter();
+        var cloudEvent = CreateEvent();
+        var expected = new NatsCloudEventFormatter().Encode(CreateEvent());
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, [cloudEvent], null, []);
+
+        var published = Assert.Single(_publisher.Published);
+        Assert.Equal(ExpectedSubject, published.Subject);
+        Assert.Equal(EventId, Assert.Single(published.Headers[MessageIdHeader]));
+        Assert.Equal(PlacedType, Assert.Single(published.Headers["ce-type"]));
+        Assert.Equal(Organization, Assert.Single(published.Headers["ce-organization"]));
+        Assert.Equal(PartitionKey, Assert.Single(published.Headers["ce-partitionkey"]));
+        Assert.Equal("application/json", Assert.Single(published.Headers["Content-Type"]));
+        Assert.Equal(expected.Data.ToArray(), published.Data);
+    }
+
+    /// <summary>
+    /// The subject follows the subject prefix, partition count, and type prefix of the options.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task SubjectFollowsOptions()
+    {
+        var options = new NatsStreamOptions { SubjectPrefix = "prod.events", PartitionCount = 1, TypePrefix = "io.acme." };
+        var adapter = CreateAdapter(options, new DefaultCloudEventStreamIdMapper("io.acme."));
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(type: "io.acme.sales.order.placed.v1")], null, []);
+
+        Assert.Equal(
+            "prod.events.0.org-01.sales.order.placed.v1.order-12345",
+            Assert.Single(_publisher.Published).Subject);
+    }
+
+    /// <summary>
+    /// A batch is published in order.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task BatchIsPublishedInOrder()
+    {
+        var adapter = CreateAdapter();
+
+        await adapter.QueueMessageBatchAsync(
+            PlacedStream,
+            [CreateEvent(id: "evt-1"), CreateEvent(id: "evt-2"), CreateEvent(id: "evt-3")],
+            null,
+            []);
+
+        Assert.Equal(
+            ["evt-1", "evt-2", "evt-3"],
+            _publisher.Published.Select(message => message.Headers[MessageIdHeader].ToString()));
+    }
+
+    /// <summary>
+    /// An empty batch publishes nothing.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task EmptyBatchPublishesNothing()
+    {
+        var adapter = CreateAdapter();
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, Array.Empty<CloudEvent>(), null, []);
+
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// A duplicate acknowledgement means JetStream already has the event, so the publish succeeds.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task DuplicateAckIsSuccess()
+    {
+        var adapter = CreateAdapter();
+        _publisher.Ack = _ => new("EVENTS", 42, Duplicate: true);
+
+        var exception = await Record.ExceptionAsync(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []));
+
+        Assert.Null(exception);
+        Assert.Single(_publisher.Published);
+    }
+
+    /// <summary>
+    /// An acknowledgement with an error throws, so the producer sees the failure and can retry; the rest of the
+    /// batch isn't published.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ErrorAckThrowsNatsPublishException()
+    {
+        var adapter = CreateAdapter();
+        _publisher.Ack = _ => new(null, 0, Duplicate: false, ErrorCode: 503, ErrorDescription: "storage unavailable");
+
+        var exception = await Assert.ThrowsAsync<NatsPublishException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(id: "evt-1"), CreateEvent(id: "evt-2")], null, []));
+
+        Assert.Contains("503", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("storage unavailable", exception.Message, StringComparison.Ordinal);
+        Assert.Single(_publisher.Published);
+    }
+
+    /// <summary>
+    /// An acknowledgement from another stream than the configured one throws: another stream captured the subject.
+    /// </summary>
+    /// <param name="stream">The stream in the acknowledgement.</param>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Theory]
+    [InlineData("OTHER")]
+    [InlineData("events")]
+    [InlineData(null)]
+    public async Task AckFromOtherStreamThrowsNatsPublishException(string? stream)
+    {
+        var adapter = CreateAdapter();
+        _publisher.Ack = _ => new(stream, 1, Duplicate: false);
+
+        await Assert.ThrowsAsync<NatsPublishException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []));
+    }
+
+    /// <summary>
+    /// A failure of the NATS client, such as no responders, reaches the producer unchanged.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task PublisherExceptionPropagates()
+    {
+        var adapter = CreateAdapter();
+        var failure = new InvalidOperationException("no responders");
+        _publisher.Exception = failure;
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []));
+
+        Assert.Same(failure, exception);
+    }
+
+    /// <summary>
+    /// An event without <c>traceparent</c> gets the trace context of the current activity.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task MissingTraceParentIsSetFromCurrentActivity()
+    {
+        var adapter = CreateAdapter();
+        using var activity = StartActivity();
+        activity.TraceStateString = "congo=t61rcWkgMzE";
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []);
+
+        var headers = Assert.Single(_publisher.Published).Headers;
+        Assert.Equal(activity.Id, Assert.Single(headers[TraceParentHeader]));
+        Assert.Equal("congo=t61rcWkgMzE", Assert.Single(headers[TraceStateHeader]));
+    }
+
+    /// <summary>
+    /// An event with a <c>traceparent</c> keeps it, even with a current activity.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ExistingTraceParentIsKept()
+    {
+        var adapter = CreateAdapter();
+        var cloudEvent = CreateEvent();
+        cloudEvent[CloudEventAttributes.TraceParent] = ExistingTraceParent;
+        using var activity = StartActivity();
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, [cloudEvent], null, []);
+
+        Assert.Equal(ExistingTraceParent, Assert.Single(Assert.Single(_publisher.Published).Headers[TraceParentHeader]));
+    }
+
+    /// <summary>
+    /// Without a <c>traceparent</c> and without a current activity, the event is published without trace context.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task MissingTraceParentWithoutActivityPublishesWithoutIt()
+    {
+        var adapter = CreateAdapter();
+        Activity.Current = null;
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []);
+
+        Assert.False(Assert.Single(_publisher.Published).Headers.ContainsKey(TraceParentHeader));
+    }
+
+    /// <summary>
+    /// Setting the trace context doesn't change the producer's CloudEvent.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CallerCloudEventIsNotModified()
+    {
+        var adapter = CreateAdapter();
+        var cloudEvent = CreateEvent();
+        using var activity = StartActivity();
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, [cloudEvent], null, []);
+
+        Assert.Null(cloudEvent[CloudEventAttributes.TraceParent]);
+        Assert.Null(cloudEvent[CloudEventAttributes.TraceState]);
+    }
+
+    /// <summary>
+    /// The adapter's lifetime token is passed to every publish.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task LifetimeTokenIsPassedToPublisher()
+    {
+        using var lifetime = new CancellationTokenSource();
+        var adapter = CreateAdapter(lifetimeToken: lifetime.Token);
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(id: "evt-1"), CreateEvent(id: "evt-2")], null, []);
+
+        Assert.Equal(2, _publisher.Published.Count);
+        Assert.All(_publisher.Published, message => Assert.Equal(lifetime.Token, message.CancellationToken));
+    }
+
+    /// <summary>
+    /// The publish side isn't rewindable: a sequence token is rejected, and nothing is published.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task NonNullSequenceTokenThrows()
+    {
+        var adapter = CreateAdapter();
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], new EventSequenceTokenV2(1), []));
+
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// A rejection is logged as a warning with the reason, the event <c>id</c>, and the stream namespace, but without
+    /// the organizations, the aggregate ID, or the data.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task RejectionIsLoggedWithoutPayload()
+    {
+        var adapter = CreateAdapter();
+        var otherOrganization = CreateEvent(organization: "org-02", partitionKey: "org-02/sales/order/order-12345");
+
+        await Assert.ThrowsAsync<OrganizationMismatchException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [otherOrganization], null, []));
+
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Equal(PublishRejectionReason.Organization, entry.Properties["Reason"]);
+        Assert.Equal(EventId, entry.Properties["CloudEventId"]);
+        Assert.Equal(PlacedNamespace, entry.Properties["StreamNamespace"]);
+        Assert.Null(entry.Exception);
+        Assert.DoesNotContain("org-01", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("org-02", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(AggregateId, entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("orderId", entry.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Each kind of rejection is logged with its reason.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task RejectionReasonsAreLogged()
+    {
+        var adapter = CreateAdapter();
+        var invalid = CreateEvent();
+        invalid[CloudEventAttributes.PartitionKey] = null;
+
+        await Assert.ThrowsAsync<ArgumentException>(() => adapter.QueueMessageBatchAsync(PlacedStream, [42], null, []));
+        await Assert.ThrowsAsync<ArgumentException>(() => adapter.QueueMessageBatchAsync(PlacedStream, [invalid], null, []));
+        await Assert.ThrowsAsync<StreamMappingMismatchException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(type: "com.escendit.sales.order.paid.v1")], null, []));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(type: "com.other.sales.order.placed.v1")], null, []));
+
+        Assert.Equal(
+            [
+                PublishRejectionReason.NotACloudEvent,
+                PublishRejectionReason.Envelope,
+                PublishRejectionReason.Mapping,
+                PublishRejectionReason.Mapping,
+            ],
+            _logger.Entries.Select(entry => (PublishRejectionReason)entry.Properties["Reason"]!));
+    }
+
+    /// <summary>
+    /// The adapter is named after the provider, writes and reads, and isn't rewindable.
+    /// </summary>
+    [Fact]
+    public void AdapterDescribesProvider()
+    {
+        var adapter = CreateAdapter();
+
+        Assert.Equal(ProviderName, adapter.Name);
+        Assert.Equal(StreamProviderDirection.ReadWrite, adapter.Direction);
+        Assert.False(adapter.IsRewindable);
+    }
+
+    /// <summary>
+    /// Receivers aren't supported yet.
+    /// </summary>
+    [Fact]
+    public void CreateReceiverIsNotSupportedYet()
+    {
+        var adapter = CreateAdapter();
+
+        Assert.Throws<NotSupportedException>(() => adapter.CreateReceiver(QueueId.GetQueueId(ProviderName, 0, 0)));
+    }
+
+    private static CloudEvent CreateEvent(
+        string id = EventId,
+        string type = PlacedType,
+        string organization = Organization,
+        string partitionKey = PartitionKey)
+    {
+        var cloudEvent = new CloudEvent(CloudEventAttributes.KnownExtensions)
+        {
+            Id = id,
+            Source = new Uri("urn:escendit:sales"),
+            Type = type,
+            Time = new DateTimeOffset(2026, 12, 18, 10, 15, 30, TimeSpan.Zero),
+            DataContentType = "application/json",
+            DataSchema = new Uri("https://schemas.escendit.com/sales/order-placed/v1.json"),
+            Subject = AggregateId,
+            Data = JsonDocument.Parse(Data).RootElement,
+        };
+        cloudEvent[CloudEventAttributes.PartitionKey] = partitionKey;
+        cloudEvent[CloudEventAttributes.Organization] = organization;
+        return cloudEvent;
+    }
+
+    private static Activity StartActivity()
+    {
+        var activity = new Activity("test");
+        activity.SetParentId(ParentTraceParent);
+        activity.Start();
+        return activity;
+    }
+
+    private NatsQueueAdapter CreateAdapter(
+        NatsStreamOptions? options = null,
+        ICloudEventStreamIdMapper? streamIdMapper = null,
+        CancellationToken? lifetimeToken = null) =>
+        new(
+            ProviderName,
+            options ?? new NatsStreamOptions(),
+            _publisher,
+            streamIdMapper ?? new DefaultCloudEventStreamIdMapper(),
+            new NatsCloudEventFormatter(),
+            _logger,
+            lifetimeToken ?? TestContext.Current.CancellationToken);
+}
