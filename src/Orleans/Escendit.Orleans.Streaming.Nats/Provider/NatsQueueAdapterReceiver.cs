@@ -7,6 +7,7 @@ using CloudNative.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.Conventions;
+using Escendit.Orleans.Streaming.Nats.Diagnostics;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using global::Orleans.Runtime;
 using global::Orleans.Streams;
@@ -36,6 +37,13 @@ using NATS.Client.JetStream.Models;
 /// JetStream delivers all of them again after their ack wait.
 /// </para>
 /// <para>
+/// Every fetched message is converted in a <see cref="System.Diagnostics.ActivityKind.Consumer"/> span
+/// (<see cref="NatsStreamingTelemetry"/>) whose parent is the message's <c>ce-traceparent</c>, so it continues the
+/// trace of the publish. A message that can't be decoded or mapped marks the span as an error, with the failure kind
+/// or <c>mapping</c>. The span ends when the message is converted: the delivery to the consumers isn't in it. A
+/// message that JetStream delivered before is counted as redelivered (<see cref="NatsStreamingMetrics"/>).
+/// </para>
+/// <para>
 /// A message is acked when Orleans reports it delivered (<see cref="MessagesDeliveredAsync(IList{IBatchContainer},
 /// CancellationToken)"/>), which happens when the queue cache purges it, not when a consumer has handled it. A failed
 /// ack or in-progress ack is logged; the message is delivered again after its ack wait.
@@ -63,6 +71,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     private readonly NatsCloudEventFormatter _formatter;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<NatsQueueAdapterReceiver> _logger;
+    private readonly NatsStreamingMetrics _metrics;
     private readonly Dictionary<ulong, PendingMessage> _pending = [];
     private readonly CancellationTokenSource _shutdown = new();
 
@@ -100,6 +109,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         _formatter = context.Formatter;
         _timeProvider = context.TimeProvider;
         _logger = context.LoggerFactory.CreateLogger<NatsQueueAdapterReceiver>();
+        _metrics = context.Metrics;
     }
 
     /// <summary>
@@ -276,16 +286,31 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
 
     private NatsBatchContainer? ToContainer(NatsReceivedMessage message)
     {
+        // Counted before the conversion, so a redelivered message that can't be converted is counted too.
+        if (message.NumDelivered > 1)
+        {
+            _metrics.RecordRedelivered(ConsumerName);
+        }
+
+        using var activity = NatsStreamingTelemetry.StartReceive(
+            message.Headers,
+            message.Subject,
+            ConsumerName,
+            message.StreamSequence,
+            message.NumDelivered);
+
         var decoded = _formatter.Decode(message.Headers, message.Data);
         if (!decoded.IsSuccess)
         {
             var failure = decoded.Failure.Value;
+            NatsStreamingTelemetry.SetError(activity, failure.Kind.ToString());
             LeaveUnacked(message);
             LogUndecodable(_providerName, ConsumerName, message.StreamSequence, failure.Kind, failure.Name);
             return null;
         }
 
         var cloudEvent = decoded.CloudEvent;
+        activity?.SetTag(NatsStreamingTelemetry.MessagingMessageId, cloudEvent.Id);
         StreamId streamId;
         try
         {
@@ -293,6 +318,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         }
         catch (ArgumentException)
         {
+            NatsStreamingTelemetry.SetError(activity, "mapping");
             LeaveUnacked(message);
             LogUnmappable(_providerName, ConsumerName, message.StreamSequence, cloudEvent.Id);
             return null;

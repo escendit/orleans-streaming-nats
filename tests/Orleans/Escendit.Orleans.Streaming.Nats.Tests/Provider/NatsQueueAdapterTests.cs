@@ -49,11 +49,16 @@ public sealed class NatsQueueAdapterTests : IDisposable
     private readonly FakeNatsJetStreamConsumerClient _consumerClient = new();
     private readonly NatsPartitionQueueMapper _queueMapper = new(ProviderName, NatsStreamOptions.DefaultPartitionCount);
     private readonly FakeLoggerFactory _loggerFactory = new();
+    private readonly FakeMeterFactory _meterFactory = new();
 
     /// <summary>
-    /// Disposes the fake logger factory.
+    /// Disposes the fake logger factory and the fake meter factory.
     /// </summary>
-    public void Dispose() => _loggerFactory.Dispose();
+    public void Dispose()
+    {
+        _loggerFactory.Dispose();
+        _meterFactory.Dispose();
+    }
 
     /// <summary>
     /// A batch with an item that isn't a CloudEvent is rejected as a whole: not even the valid item before it is
@@ -665,13 +670,15 @@ public sealed class NatsQueueAdapterTests : IDisposable
         ICloudEventStreamIdMapper? streamIdMapper = null,
         CancellationToken? lifetimeToken = null)
     {
+        options ??= new NatsStreamOptions();
         var context = new NatsStreamProviderContext(
             ProviderName,
-            options ?? new NatsStreamOptions(),
+            options,
             streamIdMapper ?? new DefaultCloudEventStreamIdMapper(),
             new NatsCloudEventFormatter(),
             new FakeTimeProvider(),
-            _loggerFactory.Add(_logger).Add(_receiverLogger));
+            _loggerFactory.Add(_logger).Add(_receiverLogger),
+            _meterFactory.CreateMetrics(ProviderName, options.StreamName));
         return new(
             context,
             _publisher,

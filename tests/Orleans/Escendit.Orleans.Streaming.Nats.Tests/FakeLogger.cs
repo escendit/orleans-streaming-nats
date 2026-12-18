@@ -3,7 +3,9 @@
 
 namespace Escendit.Orleans.Streaming.Nats.Tests;
 
+using System.Globalization;
 using Microsoft.Extensions.Logging;
+using Xunit;
 
 /// <summary>
 /// An in-memory <see cref="ILogger{TCategoryName}"/> that records every entry.
@@ -58,5 +60,21 @@ internal sealed class FakeLogger<T> : ILogger<T>
         EventId EventId,
         string Message,
         IReadOnlyDictionary<string, object?> Properties,
-        Exception? Exception);
+        Exception? Exception)
+    {
+        /// <summary>
+        /// Asserts that neither the message nor any property of the entry contains any of the values.
+        /// </summary>
+        /// <param name="values">The values that must not be logged.</param>
+        public void AssertNotLogged(params string[] values)
+        {
+            var logged = string.Join(
+                '\n',
+                Properties.Values.Select(value => Convert.ToString(value, CultureInfo.InvariantCulture)).Append(Message));
+            foreach (var value in values)
+            {
+                Assert.DoesNotContain(value, logged, StringComparison.Ordinal);
+            }
+        }
+    }
 }

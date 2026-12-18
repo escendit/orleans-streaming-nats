@@ -43,13 +43,18 @@ public sealed class NatsQueueAdapterReceiverTests : IDisposable
     private readonly NatsCloudEventFormatter _formatter = new();
     private readonly FakeCloudEventStreamIdMapper _streamIdMapper = new();
     private readonly FakeLoggerFactory _loggerFactory = new();
+    private readonly FakeMeterFactory _meterFactory = new();
 
     private FakeNatsPartitionConsumer Consumer => _client.Consumer;
 
     /// <summary>
-    /// Disposes the fake logger factory.
+    /// Disposes the fake logger factory and the fake meter factory.
     /// </summary>
-    public void Dispose() => _loggerFactory.Dispose();
+    public void Dispose()
+    {
+        _loggerFactory.Dispose();
+        _meterFactory.Dispose();
+    }
 
     /// <summary>
     /// <see cref="IQueueAdapterReceiver.Initialize(TimeSpan)"/> creates or binds the durable consumer of the
@@ -284,7 +289,7 @@ public sealed class NatsQueueAdapterReceiverTests : IDisposable
         var entry = Assert.Single(_logger.Entries, entry => entry.Level == LogLevel.Warning);
         Assert.Equal(41UL, entry.Properties["StreamSequence"]);
         Assert.Equal(NatsCloudEventDecodeFailureKind.UnknownContentMode, entry.Properties["FailureKind"]);
-        AssertNotLogged(entry, "card-4111", Subject, Organization, AggregateId);
+        entry.AssertNotLogged("card-4111", Subject, Organization, AggregateId);
     }
 
     /// <summary>
@@ -306,7 +311,7 @@ public sealed class NatsQueueAdapterReceiverTests : IDisposable
         var entry = Assert.Single(_logger.Entries, entry => entry.Level == LogLevel.Warning);
         Assert.Equal(41UL, entry.Properties["StreamSequence"]);
         Assert.Equal("evt-41", entry.Properties["CloudEventId"]);
-        AssertNotLogged(entry, Subject, Organization, AggregateId);
+        entry.AssertNotLogged(Subject, Organization, AggregateId);
     }
 
     /// <summary>
@@ -765,17 +770,6 @@ public sealed class NatsQueueAdapterReceiverTests : IDisposable
     private static Task<IList<IBatchContainer>> FetchAsync(NatsQueueAdapterReceiver receiver) =>
         receiver.GetQueueMessagesAsync(QueueAdapterConstants.UNLIMITED_GET_QUEUE_MSG, TestContext.Current.CancellationToken);
 
-    private static void AssertNotLogged(FakeLogger<NatsQueueAdapterReceiver>.LogEntry entry, params string[] values)
-    {
-        var logged = string.Join(
-            '\n',
-            entry.Properties.Values.Select(value => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture)).Append(entry.Message));
-        foreach (var value in values)
-        {
-            Assert.DoesNotContain(value, logged, StringComparison.Ordinal);
-        }
-    }
-
     private NatsReceivedMessage BinaryMessage(
         ulong sequence,
         ulong numDelivered = 1,
@@ -792,17 +786,21 @@ public sealed class NatsQueueAdapterReceiverTests : IDisposable
             acknowledger ?? new FakeNatsMessageAcknowledger());
     }
 
-    private NatsQueueAdapterReceiver CreateReceiver(NatsStreamOptions? options = null) =>
-        new(
+    private NatsQueueAdapterReceiver CreateReceiver(NatsStreamOptions? options = null)
+    {
+        options ??= new NatsStreamOptions();
+        return new(
             new NatsStreamProviderContext(
                 ProviderName,
-                options ?? new NatsStreamOptions(),
+                options,
                 _streamIdMapper,
                 _formatter,
                 _timeProvider,
-                _loggerFactory.Add(_logger)),
+                _loggerFactory.Add(_logger),
+                _meterFactory.CreateMetrics(ProviderName, options.StreamName)),
             Partition,
             _client);
+    }
 
     private async Task<NatsQueueAdapterReceiver> CreateInitializedReceiverAsync(NatsStreamOptions? options = null)
     {

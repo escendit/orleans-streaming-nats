@@ -8,6 +8,7 @@ using CloudNative.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.Conventions;
+using Escendit.Orleans.Streaming.Nats.Diagnostics;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using global::Orleans.Runtime;
 using global::Orleans.Streams;
@@ -32,8 +33,6 @@ using NATS.Client.Core;
 /// <see cref="StreamMappingMismatchException"/>, or the mapper's <see cref="ArgumentException"/>.</description></item>
 /// <item><description>The event's attributes must make a valid NATS subject (<see cref="NatsSubjectBuilder"/>), which
 /// a custom mapper may not have checked; otherwise <see cref="ArgumentException"/>.</description></item>
-/// <item><description>An event without <c>traceparent</c> gets the trace context of <see cref="Activity.Current"/>,
-/// if there is one. The caller's CloudEvent isn't changed.</description></item>
 /// </list>
 /// <para>
 /// Then the events are published in order, in binary mode, to their subject, with their <c>id</c> as
@@ -44,8 +43,16 @@ using NATS.Client.Core;
 /// drops the duplicates within <see cref="NatsStreamOptions.DuplicateWindow"/>.
 /// </para>
 /// <para>
+/// Each event is published in a <see cref="ActivityKind.Producer"/> span (<see cref="NatsStreamingTelemetry"/>), a
+/// child of <see cref="Activity.Current"/>, which links to the event's own <c>traceparent</c> if it has one. An event
+/// without <c>traceparent</c> gets the trace context of the publish span, or of <see cref="Activity.Current"/> if the
+/// span isn't sampled, so the receiver's span continues the trace. The caller's CloudEvent isn't changed. A failed
+/// publish marks the span as an error, with the exception type only.
+/// </para>
+/// <para>
 /// Rejections are logged with the reason, the event <c>id</c>, and the stream namespace only: never the data, the
-/// organization, or the aggregate ID.
+/// organization, or the aggregate ID. They are counted by reason, and every publish is counted, with its error type
+/// if it failed (<see cref="NatsStreamingMetrics"/>).
 /// </para>
 /// <para>
 /// <see cref="CreateReceiver(QueueId)"/> creates a <see cref="NatsQueueAdapterReceiver"/> for the partition of the
@@ -62,6 +69,7 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     private readonly NatsSubjectBuilder _subjectBuilder;
     private readonly CloudEventEnvelopeValidator _validator = new(requireTraceParent: false);
     private readonly ILogger<NatsQueueAdapter> _logger;
+    private readonly NatsStreamingMetrics _metrics;
     private readonly NatsQueueAdapterReceiverFactory _receiverFactory;
     private readonly CancellationToken _lifetimeToken;
 
@@ -93,6 +101,7 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         _formatter = context.Formatter;
         _subjectBuilder = new(options.SubjectPrefix, options.PartitionCount, options.TypePrefix);
         _logger = context.LoggerFactory.CreateLogger<NatsQueueAdapter>();
+        _metrics = context.Metrics;
         _receiverFactory = receiverFactory;
         _lifetimeToken = lifetimeToken;
     }
@@ -140,21 +149,29 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
 
         foreach (var message in messages)
         {
-            NatsPublishAck ack;
+            using var activity = NatsStreamingTelemetry.StartPublish(
+                message.Subject,
+                message.EventId,
+                message.TraceParent,
+                message.TraceState);
+
+            // An event without a trace context gets the publish span's, so the receiver's span is its child.
+            TraceContextHeaders.AddIfMissing(message.Headers, activity ?? Activity.Current);
             try
             {
-                ack = await _publisher.PublishAsync(message.Subject, message.Data, message.Headers, _lifetimeToken);
+                var ack = await PublishAsync(message);
+                ThrowIfNotStored(ack, message.EventId);
+                NatsStreamingTelemetry.SetStored(activity, ack.Stream, ack.Sequence);
             }
-            catch (NatsException exception)
+            catch (Exception exception)
             {
-                // The message names the event only: the subject holds the organization and the aggregate ID, and the
-                // client's message can hold a server URL with credentials. The client's failure is the inner exception.
-                throw new NatsPublishException(
-                    $"The NATS client failed to publish CloudEvent '{message.EventId}'; see the inner exception.",
-                    exception);
+                var errorType = exception.GetType().FullName ?? exception.GetType().Name;
+                NatsStreamingTelemetry.SetError(activity, errorType);
+                _metrics.RecordSent(errorType);
+                throw;
             }
 
-            ThrowIfNotStored(ack, message.EventId);
+            _metrics.RecordSent(errorType: null);
         }
     }
 
@@ -164,12 +181,28 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     public IQueueAdapterReceiver CreateReceiver(QueueId queueId) =>
         _receiverFactory.Create(queueId);
 
+    private async Task<NatsPublishAck> PublishAsync(PreparedMessage message)
+    {
+        try
+        {
+            return await _publisher.PublishAsync(message.Subject, message.Data, message.Headers, _lifetimeToken);
+        }
+        catch (NatsException exception)
+        {
+            // The message names the event only: the subject holds the organization and the aggregate ID, and the
+            // client's message can hold a server URL with credentials. The client's failure is the inner exception.
+            throw new NatsPublishException(
+                $"The NATS client failed to publish CloudEvent '{message.EventId}'; see the inner exception.",
+                exception);
+        }
+    }
+
     private PreparedMessage Prepare<T>(StreamId streamId, T item, string paramName)
     {
         var streamNamespace = streamId.GetNamespace();
         if (item is not CloudEvent cloudEvent)
         {
-            LogRejected(Name, PublishRejectionReason.NotACloudEvent, cloudEventId: null, streamNamespace);
+            Reject(PublishRejectionReason.NotACloudEvent, cloudEventId: null, streamNamespace);
             throw new ArgumentException(
                 $"The NATS stream provider publishes only CloudEvents, not '{item?.GetType().FullName ?? "null"}'.",
                 paramName);
@@ -178,7 +211,7 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         var validation = _validator.Validate(cloudEvent);
         if (!validation.IsValid)
         {
-            LogRejected(Name, PublishRejectionReason.Envelope, cloudEvent.Id, streamNamespace);
+            Reject(PublishRejectionReason.Envelope, cloudEvent.Id, streamNamespace);
             throw new ArgumentException(
                 $"The CloudEvent envelope is invalid: {string.Join(" ", validation.Violations)}",
                 paramName);
@@ -190,7 +223,7 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         }
         catch (OrganizationMismatchException)
         {
-            LogRejected(Name, PublishRejectionReason.Organization, cloudEvent.Id, streamNamespace);
+            Reject(PublishRejectionReason.Organization, cloudEvent.Id, streamNamespace);
             throw;
         }
 
@@ -203,14 +236,28 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         }
         catch (ArgumentException)
         {
-            LogRejected(Name, PublishRejectionReason.Subject, cloudEvent.Id, streamNamespace);
+            Reject(PublishRejectionReason.Subject, cloudEvent.Id, streamNamespace);
             throw;
         }
 
         var encoded = _formatter.Encode(cloudEvent);
-        TraceContextHeaders.AddIfMissing(encoded.Headers, Activity.Current);
 
-        return new(cloudEvent.Id!, subject, encoded.Headers, encoded.Data);
+        return new(
+            cloudEvent.Id!,
+            subject,
+            encoded.Headers,
+            encoded.Data,
+            (string?)cloudEvent[CloudEventAttributes.TraceParent],
+            (string?)cloudEvent[CloudEventAttributes.TraceState]);
+    }
+
+    /// <summary>
+    /// Logs and counts a rejected event.
+    /// </summary>
+    private void Reject(PublishRejectionReason reason, string? cloudEventId, string? streamNamespace)
+    {
+        _metrics.RecordRejected(reason);
+        LogRejected(Name, reason, cloudEventId, streamNamespace);
     }
 
     private void ThrowIfMappedElsewhere(StreamId streamId, CloudEvent cloudEvent)
@@ -222,13 +269,13 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         }
         catch (ArgumentException)
         {
-            LogRejected(Name, PublishRejectionReason.Mapping, cloudEvent.Id, streamId.GetNamespace());
+            Reject(PublishRejectionReason.Mapping, cloudEvent.Id, streamId.GetNamespace());
             throw;
         }
 
         if (!mapped.Equals(streamId))
         {
-            LogRejected(Name, PublishRejectionReason.Mapping, cloudEvent.Id, streamId.GetNamespace());
+            Reject(PublishRejectionReason.Mapping, cloudEvent.Id, streamId.GetNamespace());
 
             // The keys hold the organization and the aggregate ID, so the message names the namespaces only.
             throw new StreamMappingMismatchException(
@@ -258,9 +305,13 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     /// <param name="Subject">The subject.</param>
     /// <param name="Headers">The headers.</param>
     /// <param name="Data">The body.</param>
+    /// <param name="TraceParent">The CloudEvent's own <c>traceparent</c>, or <see langword="null"/>.</param>
+    /// <param name="TraceState">The CloudEvent's own <c>tracestate</c>, or <see langword="null"/>.</param>
     private readonly record struct PreparedMessage(
         string EventId,
         string Subject,
         NatsHeaders Headers,
-        ReadOnlyMemory<byte> Data);
+        ReadOnlyMemory<byte> Data,
+        string? TraceParent,
+        string? TraceState);
 }
