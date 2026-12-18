@@ -18,6 +18,10 @@
     <PackageVersion Include="Microsoft.Orleans.Streaming" Version="$(OrleansVersion)" />
     <PackageVersion Include="Microsoft.Orleans.TestingHost" Version="$(OrleansVersion)" />
   </ItemGroup>
+  <!-- CloudEvents -->
+  <ItemGroup>
+    <PackageVersion Include="CloudNative.CloudEvents" Version="2.9.0" />
+  </ItemGroup>
   <!-- Build tooling -->
   <ItemGroup>
     <PackageVersion Include="Escendit.Tools.Branding" Version="2.0.0" />

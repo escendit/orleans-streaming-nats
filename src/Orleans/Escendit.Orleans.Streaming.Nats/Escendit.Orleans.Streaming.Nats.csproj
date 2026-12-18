@@ -4,6 +4,7 @@
     <Description>Orleans stream provider for NATS JetStream.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="CloudNative.CloudEvents" />
     <PackageReference Include="Microsoft.Orleans.Streaming" />
   </ItemGroup>
   <ItemGroup>
