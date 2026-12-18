@@ -45,7 +45,7 @@ public sealed class NatsSiloBuilderExtensionsTests
         var exception = await Assert.ThrowsAnyAsync<Exception>(
             () => cluster.DeployAsync(TestContext.Current.CancellationToken));
 
-        var validation = Assert.IsType<OptionsValidationException>(Find<OptionsValidationException>(exception));
+        var validation = Assert.IsType<OptionsValidationException>(Exceptions.Find<OptionsValidationException>(exception));
         Assert.Equal(ProviderName, validation.OptionsName);
         Assert.Contains(
             $"NATS stream provider '{ProviderName}': PartitionCount '0' must be between 1 and 1024.",
@@ -76,19 +76,7 @@ public sealed class NatsSiloBuilderExtensionsTests
         var exception = await Assert.ThrowsAnyAsync<Exception>(
             () => cluster.DeployAsync(TestContext.Current.CancellationToken));
 
-        var configuration = Assert.IsType<OrleansConfigurationException>(Find<OrleansConfigurationException>(exception));
+        var configuration = Assert.IsType<OrleansConfigurationException>(Exceptions.Find<OrleansConfigurationException>(exception));
         Assert.Contains($"NATS stream providers '{first}', '{second}' share the durable consumers", configuration.Message, StringComparison.Ordinal);
     }
-
-    private static T? Find<T>(Exception? exception)
-        where T : Exception =>
-        exception switch
-        {
-            null => null,
-            T found => found,
-            AggregateException aggregate => aggregate.InnerExceptions
-                .Select(Find<T>)
-                .FirstOrDefault(found => found is not null),
-            _ => Find<T>(exception.InnerException),
-        };
 }
