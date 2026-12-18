@@ -814,6 +814,43 @@ public class NatsCloudEventFormatterTests
     }
 
     /// <summary>
+    /// A <c>ce-</c> header whose only value is <see langword="null"/> is read as an empty value, so a required
+    /// attribute such as <c>id</c> is invalid instead of throwing.
+    /// </summary>
+    [Fact]
+    public void DecodeFailsWithInvalidAttributeForNullCeHeaderValue()
+    {
+        // Arrange
+        var headers = MinimalBinaryHeaders();
+        headers["ce-id"] = new Microsoft.Extensions.Primitives.StringValues([null]);
+
+        // Act
+        var result = _formatter.Decode(headers, ReadOnlyMemory<byte>.Empty);
+
+        // Assert
+        AssertFailure(result, NatsCloudEventDecodeFailureKind.InvalidAttribute, "id");
+    }
+
+    /// <summary>
+    /// A <c>Content-Type</c> header whose only value is <see langword="null"/> counts as no content type, so a
+    /// binary-mode message decodes without <c>datacontenttype</c>.
+    /// </summary>
+    [Fact]
+    public void DecodeIgnoresNullContentTypeValue()
+    {
+        // Arrange
+        var headers = MinimalBinaryHeaders();
+        headers[ContentTypeHeader] = new Microsoft.Extensions.Primitives.StringValues([null]);
+
+        // Act
+        var result = _formatter.Decode(headers, ReadOnlyMemory<byte>.Empty);
+
+        // Assert
+        Assert.True(result.IsSuccess, result.Failure?.ToString());
+        Assert.Null(result.CloudEvent.DataContentType);
+    }
+
+    /// <summary>
     /// A body in a charset .NET doesn't know can't be decoded, in either content mode.
     /// </summary>
     /// <param name="structured">Whether the message is in structured mode.</param>
