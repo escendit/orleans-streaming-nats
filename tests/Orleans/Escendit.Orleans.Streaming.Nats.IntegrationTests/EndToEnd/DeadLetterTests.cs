@@ -104,7 +104,8 @@ public sealed class DeadLetterTests
     /// <summary>
     /// A message on the provider's subjects that isn't a CloudEvent is moved to the dead-letter stream at its first
     /// delivery, with reason <c>decode-failed</c>, its body, and its headers, and never reaches a consumer: the
-    /// consumer of its stream receives only the event published after it.
+    /// consumer of its stream receives only the event published after it, the dead-letter stream holds it once, and
+    /// the durable consumer no longer has it pending: the provider terminated it, so JetStream never delivers it again.
     /// </summary>
     /// <returns>A task that completes when the test is done.</returns>
     [Fact(Timeout = Timeout)]
@@ -141,6 +142,16 @@ public sealed class DeadLetterTests
         Assert.Equal("kept", Header(deadLetter, "x-test"));
         Assert.Equal("msg-undecodable", Header(deadLetter, MessageIdHeader));
         Assert.Equal(body, deadLetter.Data);
+        var deadLetterState = await NatsTestStream.GetStateAsync(jetStream, cluster.Names.DeadLetterStream, cancellationToken);
+        Assert.Equal(1, deadLetterState.Messages);
+        var consumerInfo = await NatsTestStream.GetConsumerInfoAsync(
+            jetStream,
+            cluster.Names,
+            $"{cluster.Names.Provider}-0",
+            cancellationToken);
+        Assert.True(
+            consumerInfo.AckFloor.StreamSeq >= 1,
+            $"The undecodable message (stream sequence 1) is still pending; ack floor {consumerInfo.AckFloor.StreamSeq}.");
     }
 
     private static string? Header(INatsJSMsg<byte[]> message, string name) =>
