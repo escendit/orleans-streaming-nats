@@ -38,8 +38,9 @@ using NATS.Client.Core;
 /// <para>
 /// Then the events are published in order, in binary mode, to their subject, with their <c>id</c> as
 /// <c>Nats-Msg-Id</c>. Every acknowledgement is checked: a duplicate is a success, and an error or an acknowledgement
-/// from another stream than <see cref="NatsStreamOptions.StreamName"/> throws <see cref="NatsPublishException"/>.
-/// A publish that fails leaves the events before it stored; publishing the batch again is safe, because JetStream
+/// from another stream than <see cref="NatsStreamOptions.StreamName"/> throws <see cref="NatsPublishException"/>, and
+/// so does a failure of the NATS client (a <see cref="NatsException"/>, kept as the inner exception). A cancellation
+/// stays an <see cref="OperationCanceledException"/>. A publish that fails leaves the events before it stored; publishing the batch again is safe, because JetStream
 /// drops the duplicates within <see cref="NatsStreamOptions.DuplicateWindow"/>.
 /// </para>
 /// <para>
@@ -114,7 +115,8 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     /// <exception cref="OrganizationMismatchException">An event belongs to another organization than the
     /// stream.</exception>
     /// <exception cref="StreamMappingMismatchException">An event maps to another stream.</exception>
-    /// <exception cref="NatsPublishException">JetStream didn't store an event.</exception>
+    /// <exception cref="NatsPublishException">JetStream didn't store an event, or the NATS client failed to publish it
+    /// (a <see cref="NatsException"/>, kept as the inner exception).</exception>
     public async Task QueueMessageBatchAsync<T>(
         StreamId streamId,
         IEnumerable<T> events,
@@ -138,7 +140,20 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
 
         foreach (var message in messages)
         {
-            var ack = await _publisher.PublishAsync(message.Subject, message.Data, message.Headers, _lifetimeToken);
+            NatsPublishAck ack;
+            try
+            {
+                ack = await _publisher.PublishAsync(message.Subject, message.Data, message.Headers, _lifetimeToken);
+            }
+            catch (NatsException exception)
+            {
+                // The message names the event only: the subject holds the organization and the aggregate ID, and the
+                // client's message can hold a server URL with credentials. The client's failure is the inner exception.
+                throw new NatsPublishException(
+                    $"The NATS client failed to publish CloudEvent '{message.EventId}'; see the inner exception.",
+                    exception);
+            }
+
             ThrowIfNotStored(ack, message.EventId);
         }
     }

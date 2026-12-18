@@ -5,7 +5,8 @@ namespace Escendit.Orleans.Streaming.Nats;
 
 /// <summary>
 /// The exception thrown when JetStream doesn't store a published event: the acknowledgement reports an error, or
-/// comes from another stream than the configured one.
+/// comes from another stream than the configured one, or the NATS client fails to publish it, for example without a
+/// connection or without responders. A failure of the NATS client is the <see cref="Exception.InnerException"/>.
 /// </summary>
 /// <remarks>
 /// The events of the batch before this one are stored. Publishing again is safe: JetStream drops an event with an

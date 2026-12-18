@@ -1,11 +1,4 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <!--
-      Exit code 8 = "zero tests ran". This project has no tests yet, so accept it for now.
-      TODO: remove once the first integration tests land (#21), so an accidentally empty run fails again.
-    -->
-    <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
-  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Orleans/Escendit.Orleans.Streaming.Nats/Escendit.Orleans.Streaming.Nats.csproj" />
   </ItemGroup>
