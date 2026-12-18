@@ -841,6 +841,72 @@ public class NatsCloudEventFormatterTests
         AssertFailure(result, NatsCloudEventDecodeFailureKind.MalformedPayload, null);
     }
 
+    /// <summary>
+    /// A <c>ce-specversion</c> that isn't correctly percent-encoded can't be decoded.
+    /// </summary>
+    [Fact]
+    public void DecodeFailsWithMalformedHeaderValueForSpecVersion()
+    {
+        // Arrange
+        var headers = MinimalBinaryHeaders();
+        headers[SpecVersionHeader] = "1%2";
+
+        // Act
+        var result = _formatter.Decode(headers, ReadOnlyMemory<byte>.Empty);
+
+        // Assert
+        AssertFailure(result, NatsCloudEventDecodeFailureKind.MalformedHeaderValue, SpecVersionHeader);
+    }
+
+    /// <summary>
+    /// A structured-mode <c>Content-Type</c> whose parameters can't be parsed isn't supported.
+    /// </summary>
+    [Fact]
+    public void DecodeFailsWithUnsupportedContentTypeForUnparsableStructuredContentType()
+    {
+        // Arrange
+        var headers = new NatsHeaders { [ContentTypeHeader] = "application/cloudevents+json; charset" };
+
+        // Act
+        var result = _formatter.Decode(headers, Encoding.UTF8.GetBytes("{}"));
+
+        // Assert
+        AssertFailure(result, NatsCloudEventDecodeFailureKind.UnsupportedContentType, ContentTypeHeader);
+    }
+
+    /// <summary>
+    /// The injected <see cref="CloudEventFormatter"/> encodes the body in binary mode.
+    /// </summary>
+    [Fact]
+    public void EncodeUsesInjectedFormatterForData()
+    {
+        // Arrange
+        var formatter = new NatsCloudEventFormatter(new FixedDataFormatter());
+
+        // Act
+        var message = formatter.Encode(CreateCloudEvent());
+
+        // Assert
+        Assert.Equal(FixedDataFormatter.Body, message.Data.ToArray());
+    }
+
+    /// <summary>
+    /// The injected <see cref="CloudEventFormatter"/> decodes the body in binary mode.
+    /// </summary>
+    [Fact]
+    public void DecodeUsesInjectedFormatterForData()
+    {
+        // Arrange
+        var formatter = new NatsCloudEventFormatter(new FixedDataFormatter());
+
+        // Act
+        var result = formatter.Decode(MinimalBinaryHeaders(), new byte[] { 0x01 });
+
+        // Assert
+        Assert.True(result.IsSuccess, result.Failure?.ToString());
+        Assert.Equal(FixedDataFormatter.DecodedData, result.CloudEvent.Data);
+    }
+
     private static CloudEvent CreateCloudEvent() =>
         new(CloudEventAttributes.KnownExtensions)
         {
@@ -876,5 +942,39 @@ public class NatsCloudEventFormatterTests
         Assert.False(result.IsSuccess);
         Assert.Null(result.CloudEvent);
         Assert.Equal(new NatsCloudEventDecodeFailure(kind, name), result.Failure);
+    }
+
+    /// <summary>
+    /// A <see cref="CloudEventFormatter"/> fake that encodes every event's data as the same body, and decodes every
+    /// body as the same data.
+    /// </summary>
+    private sealed class FixedDataFormatter : CloudEventFormatter
+    {
+        public const string DecodedData = "decoded by the injected formatter";
+
+        public static readonly byte[] Body = [0xCA, 0xFE];
+
+        public override ReadOnlyMemory<byte> EncodeBinaryModeEventData(CloudEvent cloudEvent) => Body;
+
+        public override void DecodeBinaryModeEventData(ReadOnlyMemory<byte> body, CloudEvent cloudEvent) =>
+            cloudEvent.Data = DecodedData;
+
+        public override CloudEvent DecodeStructuredModeMessage(
+            ReadOnlyMemory<byte> body,
+            System.Net.Mime.ContentType? contentType,
+            IEnumerable<CloudEventAttribute>? extensionAttributes) => throw new NotSupportedException();
+
+        public override ReadOnlyMemory<byte> EncodeStructuredModeMessage(
+            CloudEvent cloudEvent,
+            out System.Net.Mime.ContentType contentType) => throw new NotSupportedException();
+
+        public override IReadOnlyList<CloudEvent> DecodeBatchModeMessage(
+            ReadOnlyMemory<byte> body,
+            System.Net.Mime.ContentType? contentType,
+            IEnumerable<CloudEventAttribute>? extensionAttributes) => throw new NotSupportedException();
+
+        public override ReadOnlyMemory<byte> EncodeBatchModeMessage(
+            IEnumerable<CloudEvent> cloudEvents,
+            out System.Net.Mime.ContentType contentType) => throw new NotSupportedException();
     }
 }

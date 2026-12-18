@@ -239,6 +239,7 @@ public class NatsHeaderValueEncodingTests
     [Theory]
     [InlineData("\"abc")]
     [InlineData("\"abc\\\"")]
+    [InlineData("\"abc\\")]
     [InlineData("\"")]
     public void DecodeRejectsUnterminatedQuotedString(string headerValue)
     {
