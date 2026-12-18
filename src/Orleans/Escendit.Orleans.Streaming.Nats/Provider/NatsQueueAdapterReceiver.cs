@@ -235,24 +235,9 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
 
         // The dead letters are moved before the fetched messages become pending: if a move is cancelled, none of
         // them reaches Orleans, and JetStream delivers all of them again after their ack wait.
-        if (deadLetters.Count > 0)
+        if (!await DeadLetterAllAsync(deadLetters, cancellationToken))
         {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
-            try
-            {
-                foreach (var (message, reason) in deadLetters)
-                {
-                    await DeadLetterAsync(message, reason, linked.Token);
-                    if (_stopped)
-                    {
-                        return [];
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-            {
-                return [];
-            }
+            return [];
         }
 
         foreach (var (streamSequence, pending) in fetched)
@@ -440,6 +425,39 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         }
 
         return new(new NatsBatchContainer(streamId, NextToken(message.StreamSequence), cloudEvent), DeadLetterReason: null);
+    }
+
+    /// <summary>
+    /// Moves the dead letters of a fetch to the dead-letter stream, one at a time.
+    /// </summary>
+    /// <returns><see langword="false"/> if the receiver was shut down meanwhile, so the fetch returns nothing.</returns>
+    private async Task<bool> DeadLetterAllAsync(
+        List<(NatsReceivedMessage Message, string Reason)> deadLetters,
+        CancellationToken cancellationToken)
+    {
+        if (deadLetters.Count == 0)
+        {
+            return true;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        try
+        {
+            foreach (var (message, reason) in deadLetters)
+            {
+                await DeadLetterAsync(message, reason, linked.Token);
+                if (_stopped)
+                {
+                    return false;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>
