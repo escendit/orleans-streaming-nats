@@ -29,6 +29,8 @@ using NATS.Client.Core;
 /// <see cref="OrganizationMismatchException"/>.</description></item>
 /// <item><description>The <see cref="ICloudEventStreamIdMapper"/> must map the event to the stream; otherwise
 /// <see cref="StreamMappingMismatchException"/>, or the mapper's <see cref="ArgumentException"/>.</description></item>
+/// <item><description>The event's attributes must make a valid NATS subject (<see cref="NatsSubjectBuilder"/>), which
+/// a custom mapper may not have checked; otherwise <see cref="ArgumentException"/>.</description></item>
 /// <item><description>An event without <c>traceparent</c> gets the trace context of <see cref="Activity.Current"/>,
 /// if there is one. The caller's CloudEvent isn't changed.</description></item>
 /// </list>
@@ -106,7 +108,9 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     /// <inheritdoc />
     /// <exception cref="ArgumentNullException"><paramref name="events"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="token"/> isn't <see langword="null"/>, an item isn't a
-    /// CloudEvent, an envelope is invalid, or an event can't be mapped to a stream.</exception>
+    /// CloudEvent, an envelope is invalid, an event can't be mapped to a stream, or its attributes don't make a valid
+    /// subject.</exception>
+    /// <exception cref="OperationCanceledException">The adapter's lifetime token is cancelled.</exception>
     /// <exception cref="OrganizationMismatchException">An event belongs to another organization than the
     /// stream.</exception>
     /// <exception cref="StreamMappingMismatchException">An event maps to another stream.</exception>
@@ -122,6 +126,8 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         {
             throw new ArgumentException("The NATS stream provider doesn't support a sequence token on publish.", nameof(token));
         }
+
+        _lifetimeToken.ThrowIfCancellationRequested();
 
         // Check the whole batch first, so nothing is published when an item is rejected.
         var messages = new List<PreparedMessage>();
@@ -174,7 +180,17 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
 
         ThrowIfMappedElsewhere(streamId, cloudEvent);
 
-        var subject = _subjectBuilder.Build(cloudEvent);
+        string subject;
+        try
+        {
+            subject = _subjectBuilder.Build(cloudEvent);
+        }
+        catch (ArgumentException)
+        {
+            LogRejected(Name, PublishRejectionReason.Subject, cloudEvent.Id, streamNamespace);
+            throw;
+        }
+
         var encoded = _formatter.Encode(cloudEvent);
         TraceContextHeaders.AddIfMissing(encoded.Headers, Activity.Current);
 

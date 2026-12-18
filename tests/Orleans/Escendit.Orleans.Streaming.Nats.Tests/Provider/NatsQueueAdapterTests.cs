@@ -35,8 +35,11 @@ public class NatsQueueAdapterTests
     private const string TraceParentHeader = "ce-traceparent";
     private const string TraceStateHeader = "ce-tracestate";
     private const string MessageIdHeader = "Nats-Msg-Id";
+    private const string DottedOrganization = "acme.corp";
 
     private static readonly StreamId PlacedStream = StreamId.Create(PlacedNamespace, "org-01/order-12345");
+    private static readonly StreamId DottedOrganizationStream =
+        StreamId.Create(PlacedNamespace, $"{DottedOrganization}/{AggregateId}");
 
     private readonly FakeNatsJetStreamPublisher _publisher = new();
     private readonly FakeLogger<NatsQueueAdapter> _logger = new();
@@ -126,6 +129,41 @@ public class NatsQueueAdapterTests
             () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(), otherPrefix], null, []));
 
         Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// An event that passes the organization and mapping checks but can't be turned into a NATS subject, such as one
+    /// whose organization contains a <c>.</c> and that a custom mapper accepts, is rejected, and nothing is published.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task InvalidSubjectTokenThrowsAndPublishesNothing()
+    {
+        var adapter = CreateAdapter(streamIdMapper: new FixedStreamIdMapper(DottedOrganizationStream));
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => adapter.QueueMessageBatchAsync(DottedOrganizationStream, [CreateDottedOrganizationEvent()], null, []));
+
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// An event that can't be turned into a NATS subject is logged with the reason
+    /// <see cref="PublishRejectionReason.Subject"/>.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task InvalidSubjectTokenIsLogged()
+    {
+        var adapter = CreateAdapter(streamIdMapper: new FixedStreamIdMapper(DottedOrganizationStream));
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => adapter.QueueMessageBatchAsync(DottedOrganizationStream, [CreateDottedOrganizationEvent()], null, []));
+
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(PublishRejectionReason.Subject, entry.Properties["Reason"]);
+        Assert.Equal(EventId, entry.Properties["CloudEventId"]);
+        Assert.DoesNotContain(DottedOrganization, entry.Message, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -357,6 +395,22 @@ public class NatsQueueAdapterTests
     }
 
     /// <summary>
+    /// Once the adapter's lifetime is over, a batch is refused before anything is published: the NATS client would
+    /// otherwise still send the message, and report the cancellation only afterwards.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CancelledLifetimeTokenThrowsAndPublishesNothing()
+    {
+        var adapter = CreateAdapter(lifetimeToken: new CancellationToken(canceled: true));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []));
+
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
     /// The publish side isn't rewindable: a sequence token is rejected, and nothing is published.
     /// </summary>
     /// <returns>A task that completes when the test is done.</returns>
@@ -471,6 +525,9 @@ public class NatsQueueAdapterTests
         return cloudEvent;
     }
 
+    private static CloudEvent CreateDottedOrganizationEvent() =>
+        CreateEvent(organization: DottedOrganization, partitionKey: $"{DottedOrganization}/sales/order/{AggregateId}");
+
     private static Activity StartActivity()
     {
         var activity = new Activity("test");
@@ -491,4 +548,14 @@ public class NatsQueueAdapterTests
             new NatsCloudEventFormatter(),
             _logger,
             lifetimeToken ?? TestContext.Current.CancellationToken);
+
+    /// <summary>
+    /// A custom mapper that maps every CloudEvent to one stream, without checking its attributes.
+    /// </summary>
+    /// <param name="streamId">The stream every CloudEvent maps to.</param>
+    private sealed class FixedStreamIdMapper(StreamId streamId) : ICloudEventStreamIdMapper
+    {
+        /// <inheritdoc />
+        public StreamId GetStreamId(CloudEvent cloudEvent) => streamId;
+    }
 }

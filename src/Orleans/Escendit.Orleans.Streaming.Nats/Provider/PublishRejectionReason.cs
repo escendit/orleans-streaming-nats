@@ -27,4 +27,9 @@ internal enum PublishRejectionReason
     /// The CloudEvent maps to another stream, or can't be mapped to a stream.
     /// </summary>
     Mapping,
+
+    /// <summary>
+    /// The CloudEvent's attributes don't make a valid NATS subject.
+    /// </summary>
+    Subject,
 }
