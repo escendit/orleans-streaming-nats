@@ -30,7 +30,7 @@ public class SubjectTokenTests
     }
 
     /// <summary>
-    /// Empty tokens and tokens with <c>.</c>, whitespace, <c>*</c> or <c>&gt;</c> are rejected.
+    /// Empty tokens and tokens with <c>.</c>, whitespace, invisible characters, <c>*</c> or <c>&gt;</c> are rejected.
     /// </summary>
     /// <param name="token">The token.</param>
     [Theory]
@@ -43,6 +43,10 @@ public class SubjectTokenTests
     [InlineData("a\nb")]
     [InlineData("a\rb")]
     [InlineData("a\u00A0b")]
+    [InlineData("a\u200Bb")]
+    [InlineData("a\uFEFFb")]
+    [InlineData("a\u202Eb")]
+    [InlineData("a\u00ADb")]
     [InlineData("*")]
     [InlineData("a*")]
     [InlineData(">")]
@@ -76,6 +80,7 @@ public class SubjectTokenTests
     [InlineData("a*", "contains '*'")]
     [InlineData("a>", "contains '>'")]
     [InlineData("a\tb", "contains whitespace (U+0009)")]
+    [InlineData("a\u200Bb", "contains an invisible character (U+200B)")]
     public void MessageNamesTheViolation(string token, string expected)
     {
         var exception = Assert.Throws<ArgumentException>(() => SubjectToken.ThrowIfInvalid(token, "subject"));

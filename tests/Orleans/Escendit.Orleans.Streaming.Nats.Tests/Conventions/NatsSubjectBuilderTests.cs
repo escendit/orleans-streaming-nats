@@ -133,6 +133,19 @@ public class NatsSubjectBuilderTests
     }
 
     /// <summary>
+    /// Major version 0 is a valid number.
+    /// </summary>
+    [Fact]
+    public void AcceptsMajorVersionZero()
+    {
+        var builder = new NatsSubjectBuilder();
+
+        Assert.Equal(
+            "events.6.org-01.sales.order.placed.v0.order-12345",
+            builder.Build("com.escendit.sales.order.placed.v0", ExampleOrganization, ExampleSubject, ExamplePartitionKey));
+    }
+
+    /// <summary>
     /// An invalid organization token is rejected.
     /// </summary>
     /// <param name="organization">The organization.</param>
@@ -224,6 +237,9 @@ public class NatsSubjectBuilderTests
     [InlineData("com.escendit.sales.order.placed.v1a")]
     [InlineData("com.escendit.sales.order.placed.1")]
     [InlineData("com.escendit.sales.order.placed.v-1")]
+    [InlineData("com.escendit.sales.order.placed.v01")]
+    [InlineData("com.escendit.sales.order.placed.v00")]
+    [InlineData("com.escendit.sales.order.placed.v007")]
     [InlineData("com.escendit.sales.order.placed.v١")]
     [InlineData("com.escendit.sales.order.placed.v1.")]
     [InlineData("com.escendit.order.placed.v1")]

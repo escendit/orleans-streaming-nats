@@ -10,9 +10,16 @@ using System.Runtime.CompilerServices;
 /// Validation of NATS subject tokens.
 /// </summary>
 /// <remarks>
+/// <para>
 /// A token is one <c>.</c>-separated part of a subject. It must be non-empty and must not contain <c>.</c>,
 /// whitespace (<see cref="char.IsWhiteSpace(char)"/>), <c>*</c>, or <c>&gt;</c>. Any of these would change the
 /// structure of the subject or turn it into a wildcard.
+/// </para>
+/// <para>
+/// Invisible format characters (<see cref="UnicodeCategory.Format"/>, such as U+200B zero width space, U+FEFF, or
+/// bidirectional overrides) are rejected too: they don't change the structure, but they make two different subjects
+/// look the same.
+/// </para>
 /// </remarks>
 internal static class SubjectToken
 {
@@ -91,6 +98,11 @@ internal static class SubjectToken
             if (char.IsWhiteSpace(c))
             {
                 return string.Create(CultureInfo.InvariantCulture, $"contains whitespace (U+{(int)c:X4})");
+            }
+
+            if (char.GetUnicodeCategory(c) == UnicodeCategory.Format)
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"contains an invisible character (U+{(int)c:X4})");
             }
         }
 

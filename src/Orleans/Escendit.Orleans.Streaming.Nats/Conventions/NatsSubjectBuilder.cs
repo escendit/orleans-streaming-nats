@@ -122,7 +122,8 @@ internal sealed class NatsSubjectBuilder
     /// Builds a NATS subject from the values of the CloudEvent attributes it is made of.
     /// </summary>
     /// <param name="type">The CloudEvent <c>type</c>: <see cref="TypePrefix"/> followed by
-    /// <c>{domain}.{entity}.{event}.v{major}</c>, where <c>{major}</c> is one or more ASCII digits.</param>
+    /// <c>{domain}.{entity}.{event}.v{major}</c>, where <c>{major}</c> is an ASCII number
+    /// without leading zeros, such as <c>0</c>, <c>1</c>, or <c>12</c>.</param>
     /// <param name="organization">The <c>organization</c> extension: a single subject token.</param>
     /// <param name="subject">The CloudEvent <c>subject</c> (the aggregate ID): a single subject token.</param>
     /// <param name="partitionKey">The <c>partitionkey</c> extension.</param>
@@ -173,7 +174,8 @@ internal sealed class NatsSubjectBuilder
 
     private static bool IsMajorVersion(ReadOnlySpan<char> token)
     {
-        if (token.Length < 2 || token[0] != 'v')
+        // A single number: no leading zeros, so 'v1' and 'v01' can't name the same version with different subjects.
+        if (token.Length < 2 || token[0] != 'v' || (token[1] == '0' && token.Length > 2))
         {
             return false;
         }
@@ -228,7 +230,7 @@ internal sealed class NatsSubjectBuilder
         if (!IsMajorVersion(eventType[tokens[TypeTokenCount - 1]]))
         {
             throw new ArgumentException(
-                $"CloudEvent type '{type}' must end with '.v<major>', where <major> is one or more ASCII digits.",
+                $"CloudEvent type '{type}' must end with '.v<major>', where <major> is an ASCII number without leading zeros.",
                 nameof(type));
         }
 
