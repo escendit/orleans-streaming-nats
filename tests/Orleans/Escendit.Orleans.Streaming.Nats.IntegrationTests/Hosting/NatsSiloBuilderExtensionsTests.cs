@@ -4,6 +4,7 @@
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.Hosting;
 
 using global::Orleans.Hosting;
+using global::Orleans.Runtime;
 using global::Orleans.Streams;
 using global::Orleans.TestingHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -44,21 +45,50 @@ public sealed class NatsSiloBuilderExtensionsTests
         var exception = await Assert.ThrowsAnyAsync<Exception>(
             () => cluster.DeployAsync(TestContext.Current.CancellationToken));
 
-        var validation = Assert.IsType<OptionsValidationException>(FindValidationException(exception));
+        var validation = Assert.IsType<OptionsValidationException>(Find<OptionsValidationException>(exception));
         Assert.Equal(ProviderName, validation.OptionsName);
         Assert.Contains(
             $"NATS stream provider '{ProviderName}': PartitionCount '0' must be between 1 and 1024.",
             validation.Failures);
     }
 
-    private static OptionsValidationException? FindValidationException(Exception? exception) =>
+    /// <summary>
+    /// A silo with two providers that share the durable consumers of one stream doesn't start, and the failure names
+    /// both providers. The check runs before the silo connects to anything, so the test needs no NATS server.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task SiloDoesNotStartWhenProvidersShareConsumers()
+    {
+        const string first = "nats-shared-first";
+        const string second = "nats-shared-second";
+        var builder = new InProcessTestClusterBuilder(initialSilosCount: 1);
+        builder.Options.InitializeClientOnDeploy = false;
+        builder.ConfigureSilo((_, silo) =>
+        {
+            silo.Services.AddSingleton<INatsConnection>(_ => new NatsConnection());
+            silo.AddMemoryGrainStorage("PubSubStore");
+            silo.AddNatsStreams(first, options => options.ConsumerPrefix = "shared");
+            silo.AddNatsStreams(second, options => options.ConsumerPrefix = "shared");
+        });
+        await using var cluster = builder.Build();
+
+        var exception = await Assert.ThrowsAnyAsync<Exception>(
+            () => cluster.DeployAsync(TestContext.Current.CancellationToken));
+
+        var configuration = Assert.IsType<OrleansConfigurationException>(Find<OrleansConfigurationException>(exception));
+        Assert.Contains($"NATS stream providers '{first}', '{second}' share the durable consumers", configuration.Message, StringComparison.Ordinal);
+    }
+
+    private static T? Find<T>(Exception? exception)
+        where T : Exception =>
         exception switch
         {
             null => null,
-            OptionsValidationException validation => validation,
+            T found => found,
             AggregateException aggregate => aggregate.InnerExceptions
-                .Select(FindValidationException)
+                .Select(Find<T>)
                 .FirstOrDefault(found => found is not null),
-            _ => FindValidationException(exception.InnerException),
+            _ => Find<T>(exception.InnerException),
         };
 }

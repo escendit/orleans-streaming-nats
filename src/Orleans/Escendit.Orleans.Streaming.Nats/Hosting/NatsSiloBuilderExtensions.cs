@@ -24,7 +24,9 @@ using NATS.Client.Core;
 /// <para>
 /// The durable consumers of the provider are prefixed with the provider name
 /// (<see cref="NatsStreamOptions.ConsumerPrefix"/>), unless the prefix is configured. The provider name must then be a
-/// valid NATS name, like <see cref="NatsStreamOptions.StreamName"/>; for example, it must not contain <c>.</c>.
+/// valid NATS name, like <see cref="NatsStreamOptions.StreamName"/>; for example, it must not contain <c>.</c>. Two
+/// providers of a silo with the same stream name and consumer prefix would share their consumers, so the silo doesn't
+/// start (<see cref="Orleans.Runtime.OrleansConfigurationException"/>).
 /// </para>
 /// <para>
 /// The options are validated when the host starts: invalid options, or a missing connection, stop the start with an

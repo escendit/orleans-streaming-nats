@@ -242,6 +242,101 @@ public sealed class NatsSiloBuilderExtensionsTests
     }
 
     /// <summary>
+    /// Two providers on one stream with the same consumer prefix would bind the same durable consumers and split the
+    /// messages between them, so the silo doesn't start. The message names both providers, the stream, and the prefix.
+    /// </summary>
+    /// <param name="consumerPrefix">The prefix both providers are configured with.</param>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("")]
+    public async Task ConfigurationValidationFailsWhenProvidersShareConsumers(string consumerPrefix)
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName, options => options.ConsumerPrefix = consumerPrefix);
+        builder.AddNatsStreams(OtherProviderName, options => options.ConsumerPrefix = consumerPrefix);
+
+        await using var services = builder.Services.BuildServiceProvider();
+
+        var exception = Assert.Throws<OrleansConfigurationException>(() => ValidateConfiguration(builder, services));
+        Assert.Equal(
+            $"NATS stream providers '{ProviderName}', '{OtherProviderName}' share the durable consumers of stream "
+            + $"'{NatsStreamOptions.DefaultStreamName}' (ConsumerPrefix '{consumerPrefix}'). Configure a different "
+            + "ConsumerPrefix for each provider.",
+            exception.Message);
+    }
+
+    /// <summary>
+    /// Providers on one stream with the default consumer prefixes, the provider names, don't share consumers.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ConfigurationValidationPassesForProvidersWithDefaultConsumerPrefixes()
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName);
+        builder.AddNatsStreams(OtherProviderName);
+
+        await using var services = builder.Services.BuildServiceProvider();
+
+        ValidateConfiguration(builder, services);
+    }
+
+    /// <summary>
+    /// The same consumer prefix on different streams names different consumers.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ConfigurationValidationPassesForTheSamePrefixOnDifferentStreams()
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName, options => options.ConsumerPrefix = "shared");
+        builder.AddNatsStreams(
+            OtherProviderName,
+            options =>
+            {
+                options.ConsumerPrefix = "shared";
+                options.StreamName = "ORDERS";
+            });
+
+        await using var services = builder.Services.BuildServiceProvider();
+
+        ValidateConfiguration(builder, services);
+    }
+
+    /// <summary>
+    /// Adding the same provider twice configures one provider, which doesn't conflict with itself.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ConfigurationValidationPassesForAProviderAddedTwice()
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName, options => options.ConsumerPrefix = "shared");
+        builder.AddNatsStreams(ProviderName);
+
+        await using var services = builder.Services.BuildServiceProvider();
+
+        ValidateConfiguration(builder, services);
+    }
+
+    /// <summary>
+    /// The consumer check is registered once, however many providers there are.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ConsumerConflictValidatorIsRegisteredOnce()
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName);
+        builder.AddNatsStreams(OtherProviderName);
+
+        await using var services = builder.Services.BuildServiceProvider();
+
+        Assert.Single(GetValidatorsOfThisLibrary(builder, services));
+    }
+
+    /// <summary>
     /// The configure delegate gets the provider's configurator.
     /// </summary>
     [Fact]
@@ -297,6 +392,28 @@ public sealed class NatsSiloBuilderExtensionsTests
         Assert.Throws<ArgumentNullException>(
             () => CreateBuilder().AddNatsStreams(ProviderName, (Action<NatsStreamOptions>)null!));
     }
+
+    /// <summary>
+    /// Runs the configuration validators registered by this library, as the silo does when it starts.
+    /// </summary>
+    private static void ValidateConfiguration(FakeSiloBuilder builder, IServiceProvider services)
+    {
+        foreach (var validator in GetValidatorsOfThisLibrary(builder, services))
+        {
+            validator.ValidateConfiguration();
+        }
+    }
+
+    /// <summary>
+    /// Creates the configuration validators registered by this library. The ones Orleans registers need the Orleans
+    /// runtime, which the fake builder doesn't have.
+    /// </summary>
+    private static List<IConfigurationValidator> GetValidatorsOfThisLibrary(FakeSiloBuilder builder, IServiceProvider services) =>
+        builder.Services
+            .Where(descriptor => descriptor.ServiceType == typeof(IConfigurationValidator))
+            .Where(descriptor => descriptor.ImplementationType?.Assembly == typeof(NatsQueueAdapterFactory).Assembly)
+            .Select(descriptor => (IConfigurationValidator)ActivatorUtilities.CreateInstance(services, descriptor.ImplementationType!))
+            .ToList();
 
     /// <summary>
     /// Creates the lifecycle participants registered by this library. The ones Orleans registers need the Orleans

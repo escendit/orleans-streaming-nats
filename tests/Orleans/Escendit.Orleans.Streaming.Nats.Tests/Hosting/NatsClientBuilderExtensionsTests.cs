@@ -163,6 +163,23 @@ public sealed class NatsClientBuilderExtensionsTests
     }
 
     /// <summary>
+    /// A client creates no consumers, so it doesn't check that providers share them.
+    /// </summary>
+    [Fact]
+    public void ConsumerConflictValidatorIsNotRegisteredOnTheClient()
+    {
+        var builder = CreateBuilder();
+
+        builder.AddNatsStreams(ProviderName, options => options.ConsumerPrefix = "shared");
+        builder.AddNatsStreams(OtherProviderName, options => options.ConsumerPrefix = "shared");
+
+        Assert.DoesNotContain(
+            builder.Services,
+            descriptor => descriptor.ServiceType == typeof(IConfigurationValidator)
+                && descriptor.ImplementationType?.Assembly == typeof(NatsQueueAdapterFactory).Assembly);
+    }
+
+    /// <summary>
     /// The configure delegate gets the provider's configurator.
     /// </summary>
     [Fact]
