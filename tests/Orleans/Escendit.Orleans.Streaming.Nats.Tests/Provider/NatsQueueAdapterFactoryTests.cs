@@ -4,6 +4,8 @@
 namespace Escendit.Orleans.Streaming.Nats.Tests.Provider;
 
 using System.Diagnostics.Metrics;
+using System.Text.Json;
+using CloudNative.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.Diagnostics;
@@ -11,6 +13,7 @@ using Escendit.Orleans.Streaming.Nats.Mapping;
 using Escendit.Orleans.Streaming.Nats.Provider;
 using global::Orleans.Configuration;
 using global::Orleans.Providers.Streams.Common;
+using global::Orleans.Runtime;
 using global::Orleans.Streams;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -145,15 +148,39 @@ public sealed class NatsQueueAdapterFactoryTests : IDisposable
     /// </summary>
     /// <returns>A task that completes when the test is done.</returns>
     [Fact]
-    public async Task GetDeliveryFailureHandlerReturnsNoOpHandler()
+    public async Task GetDeliveryFailureHandlerReturnsNatsHandlerThatDoesNotFault()
     {
         var factory = CreateFactory();
         var queue = factory.GetStreamQueueMapper().GetAllQueues().First();
 
         var handler = await factory.GetDeliveryFailureHandler(queue);
 
-        Assert.IsType<NoOpStreamDeliveryFailureHandler>(handler);
+        Assert.IsType<NatsStreamFailureHandler>(handler);
         Assert.False(handler.ShouldFaultSubsriptionOnError);
+    }
+
+    /// <summary>
+    /// The delivery failure handler of a queue reaches the receiver the adapter created for that queue: a failed
+    /// last delivery goes to the dead-letter stream.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task DeliveryFailureHandlerReachesTheReceiverOfItsQueue()
+    {
+        var factory = CreateFactory(new NatsStreamOptions { MaxDeliver = 1, BackOff = [] });
+        var queue = factory.GetStreamQueueMapper().GetAllQueues().First();
+        var acknowledger = new FakeNatsMessageAcknowledger();
+        var (receiver, container) = await FetchOneThroughAdapterAsync(factory, queue, acknowledger);
+        using (receiver)
+        {
+            _publisher.Ack = _ => new("EVENTS_DLQ", 1, Duplicate: false);
+
+            var handler = await factory.GetDeliveryFailureHandler(queue);
+            await handler.OnDeliveryFailure(GuidId.GetNewGuidId(), ProviderName, container.StreamId, container.SequenceToken);
+        }
+
+        Assert.Equal("dlq.events.events.0.org-01.x", Assert.Single(_publisher.Published).Subject);
+        Assert.Equal(1, acknowledger.Terms);
     }
 
     /// <summary>
@@ -350,6 +377,38 @@ public sealed class NatsQueueAdapterFactoryTests : IDisposable
         await using var provider = CreateServices().BuildServiceProvider();
 
         Assert.Throws<ArgumentException>(() => NatsQueueAdapterFactory.Create(provider, "   "));
+    }
+
+    private static CloudEvent CreatePlacedEvent()
+    {
+        var cloudEvent = new CloudEvent(CloudEventAttributes.KnownExtensions)
+        {
+            Id = "evt-41",
+            Source = new Uri("urn:escendit:sales"),
+            Type = "com.escendit.sales.order.placed.v1",
+            Time = new DateTimeOffset(2026, 12, 18, 10, 15, 30, TimeSpan.Zero),
+            DataContentType = "application/json",
+            Subject = "order-12345",
+            Data = JsonDocument.Parse("{\"orderId\":\"order-12345\"}").RootElement,
+        };
+        cloudEvent[CloudEventAttributes.PartitionKey] = "org-01/sales/order/order-12345";
+        cloudEvent[CloudEventAttributes.Organization] = "org-01";
+        return cloudEvent;
+    }
+
+    private async Task<(NatsQueueAdapterReceiver Receiver, IBatchContainer Container)> FetchOneThroughAdapterAsync(
+        NatsQueueAdapterFactory factory,
+        QueueId queue,
+        FakeNatsMessageAcknowledger acknowledger)
+    {
+        var adapter = await factory.CreateAdapter(TestContext.Current.CancellationToken);
+        var receiver = (NatsQueueAdapterReceiver)adapter.CreateReceiver(queue);
+        await receiver.Initialize(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var encoded = new NatsCloudEventFormatter().Encode(CreatePlacedEvent());
+        _consumerClient.Consumer.Enqueue(
+            new NatsReceivedMessage("events.0.org-01.x", encoded.Headers, encoded.Data, 41, 1, acknowledger));
+        var container = Assert.Single(await receiver.GetQueueMessagesAsync(10, TestContext.Current.CancellationToken));
+        return (receiver, container);
     }
 
     private ServiceCollection CreateServices()

@@ -31,10 +31,21 @@ using NATS.Client.JetStream.Models;
 /// <see cref="NatsStreamSequenceToken"/>.
 /// </para>
 /// <para>
-/// A message that can't be decoded or mapped is logged, without its data or subject, and left unacked: JetStream
-/// delivers it again until <see cref="NatsStreamOptions.MaxDeliver"/>. The dead-letter path will take it over. If
-/// converting a message throws any other exception, the fetch fails and none of its messages becomes pending, so
-/// JetStream delivers all of them again after their ack wait.
+/// The receiver, not the server, enforces <see cref="NatsStreamOptions.MaxDeliver"/>, and moves messages to the
+/// dead-letter stream (<see cref="NatsDeadLetterPublisher"/>), terminating them once it holds them:
+/// <list type="bullet">
+/// <item><description>A message that can't be decoded at once, with reason <c>decode-failed</c>.</description></item>
+/// <item><description>A CloudEvent that can't be mapped is left unacked, and moved at its last delivery, with
+/// reason <c>mapping-failed</c>.</description></item>
+/// <item><description>A message delivered more often than <see cref="NatsStreamOptions.MaxDeliver"/>, without
+/// handing it to Orleans, with reason <c>delivery-failed</c>.</description></item>
+/// <item><description>A delivery Orleans gave up on (<see cref="OnDeliveryFailureAsync(StreamSequenceToken?,
+/// CancellationToken)"/>) is left unacked, and moved at the last delivery, with reason
+/// <c>delivery-failed</c>.</description></item>
+/// </list>
+/// If the move fails, the message isn't terminated: JetStream delivers it again, and the receiver tries again. The
+/// failures are logged without the data or the subject. If converting a message throws any other exception, the fetch
+/// fails and none of its messages becomes pending, so JetStream delivers all of them again after their ack wait.
 /// </para>
 /// <para>
 /// Every fetched message is converted in a <see cref="System.Diagnostics.ActivityKind.Consumer"/> span
@@ -54,8 +65,10 @@ using NATS.Client.JetStream.Models;
 /// stays.
 /// </para>
 /// <para>
-/// The pulling agent of the queue calls the receiver one call at a time on the Orleans scheduler, so it isn't
-/// thread-safe. Only <see cref="Shutdown(TimeSpan, CancellationToken)"/> may run while a fetch is awaited.
+/// The pulling agent of the queue calls the receiver on the Orleans scheduler, one thread at a time, so it isn't
+/// thread-safe. Calls may interleave at their awaits: <see cref="Shutdown(TimeSpan, CancellationToken)"/> and
+/// <see cref="OnDeliveryFailureAsync(StreamSequenceToken?, CancellationToken)"/> may run while a fetch is awaited, so
+/// the pending messages are checked again after every await.
 /// </para>
 /// </remarks>
 internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, IDisposable
@@ -67,6 +80,8 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     private readonly TimeSpan _ackWait;
     private readonly TimeSpan[] _backOff;
     private readonly INatsJetStreamConsumerClient _consumerClient;
+    private readonly NatsDeadLetterPublisher _deadLetters;
+    private readonly int _maxDeliver;
     private readonly ICloudEventStreamIdMapper _streamIdMapper;
     private readonly NatsCloudEventFormatter _formatter;
     private readonly TimeProvider _timeProvider;
@@ -87,15 +102,18 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// of the in-progress acks, and the logger factory.</param>
     /// <param name="partition">The partition of the queue. Must not be negative.</param>
     /// <param name="consumerClient">Creates and binds the durable consumer.</param>
+    /// <param name="publisher">Publishes the messages the receiver moves to the dead-letter stream.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="partition"/> is negative.</exception>
     public NatsQueueAdapterReceiver(
         NatsStreamProviderContext context,
         int partition,
-        INatsJetStreamConsumerClient consumerClient)
+        INatsJetStreamConsumerClient consumerClient,
+        INatsJetStreamPublisher publisher)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(consumerClient);
+        ArgumentNullException.ThrowIfNull(publisher);
 
         var options = context.Options;
         _providerName = context.Name;
@@ -105,6 +123,8 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         _ackWait = options.AckWait;
         _backOff = [.. options.BackOff];
         _consumerClient = consumerClient;
+        _deadLetters = new(publisher, options.DeadLetterStreamName, options.DeadLetterSubjectPrefix);
+        _maxDeliver = options.MaxDeliver;
         _streamIdMapper = context.StreamIdMapper;
         _formatter = context.Formatter;
         _timeProvider = context.TimeProvider;
@@ -141,29 +161,9 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// <inheritdoc />
     public async Task<IList<IBatchContainer>> GetQueueMessagesAsync(int maxCount, CancellationToken cancellationToken)
     {
-        if (_stopped)
+        if (_stopped || await GetOrBindConsumerAsync(cancellationToken) is not { } consumer)
         {
             return [];
-        }
-
-        if (_consumer is not { } consumer)
-        {
-            // Orleans calls Initialize only once: a receiver whose Initialize failed binds here. A failure propagates,
-            // so the pulling agent logs it and tries again.
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
-            try
-            {
-                consumer = await BindAsync(linked.Token);
-            }
-            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-            {
-                return [];
-            }
-
-            if (_stopped)
-            {
-                return [];
-            }
         }
 
         await SendInProgressAcksAsync(cancellationToken);
@@ -196,15 +196,28 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         // none of them reaches Orleans, so none may be kept alive by in-progress acks.
         var containers = new List<IBatchContainer>(messages.Count);
         var fetched = new List<(ulong StreamSequence, PendingMessage Pending)>(messages.Count);
+        var deadLetters = new List<(NatsReceivedMessage Message, string Reason)>();
         foreach (var message in messages)
         {
-            if (ToContainer(message) is { } container)
+            var converted = Convert(message);
+            if (converted.Container is { } container)
             {
                 containers.Add(container);
                 fetched.Add((
                     message.StreamSequence,
-                    new(container.SequenceToken, message.Acknowledger, message.NumDelivered, _timeProvider.GetUtcNow())));
+                    new(container.SequenceToken, message, _timeProvider.GetUtcNow())));
             }
+            else if (converted.DeadLetterReason is { } reason)
+            {
+                deadLetters.Add((message, reason));
+            }
+        }
+
+        // The dead letters are moved before the fetched messages become pending: if a move is cancelled, none of
+        // them reaches Orleans, and JetStream delivers all of them again after their ack wait.
+        if (!await DeadLetterAllAsync(deadLetters, cancellationToken))
+        {
+            return [];
         }
 
         foreach (var (streamSequence, pending) in fetched)
@@ -237,12 +250,61 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             _pending.Remove(container.SequenceToken.StreamSequence);
             try
             {
-                await pending.Acknowledger.AckAsync(cancellationToken);
+                await pending.Message.Acknowledger.AckAsync(cancellationToken);
             }
             catch (NatsException exception)
             {
                 LogAckFailed(exception, _providerName, ConsumerName, container.SequenceToken.StreamSequence);
             }
+        }
+    }
+
+    /// <summary>
+    /// Handles a delivery of a message to a stream consumer that Orleans gave up on.
+    /// </summary>
+    /// <param name="sequenceToken">The token of the message, or <see langword="null"/> if Orleans has none.</param>
+    /// <param name="cancellationToken">Cancels the move to the dead-letter stream.</param>
+    /// <returns>A task that completes when the failure is handled.</returns>
+    /// <remarks>
+    /// <para>
+    /// The delivery is no longer pending: it's never acked, and gets no more in-progress acks. Before
+    /// <see cref="NatsStreamOptions.MaxDeliver"/>, that's all: JetStream delivers it again after its back-off. At
+    /// the last delivery, it's moved to the dead-letter stream with reason <c>delivery-failed</c>, and then
+    /// terminated; if the move fails, it isn't terminated, and JetStream delivers it again, so the next fetch moves
+    /// it.
+    /// </para>
+    /// <para>
+    /// A token that isn't the one of a pending delivery is ignored: one of another provider, an earlier delivery, a
+    /// failure reported before for another subscription, or one reported after the receiver shut down.
+    /// </para>
+    /// </remarks>
+    public async Task OnDeliveryFailureAsync(StreamSequenceToken? sequenceToken, CancellationToken cancellationToken)
+    {
+        if (_stopped
+            || sequenceToken is not NatsStreamSequenceToken token
+            || !_pending.TryGetValue(token.StreamSequence, out var pending)
+            || !pending.Token.Equals(token))
+        {
+            return;
+        }
+
+        // Removed before any await, so a failure reported for another subscription in the meantime is ignored.
+        _pending.Remove(token.StreamSequence);
+        var message = pending.Message;
+        if (message.NumDelivered < (ulong)_maxDeliver)
+        {
+            LogDeliveryFailed(_providerName, ConsumerName, message.StreamSequence, message.NumDelivered);
+            return;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        try
+        {
+            await DeadLetterAsync(message, NatsDeadLetter.DeliveryFailedReason, linked.Token);
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            // Shut down while moving it: JetStream delivers the message again, and the next receiver moves it.
         }
     }
 
@@ -284,7 +346,11 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         return consumer;
     }
 
-    private NatsBatchContainer? ToContainer(NatsReceivedMessage message)
+    /// <summary>
+    /// Converts a fetched message: to a container for Orleans, to a dead letter with its reason, or to neither, when
+    /// the message is left unacked for JetStream to deliver again.
+    /// </summary>
+    private Conversion Convert(NatsReceivedMessage message)
     {
         // Counted before the conversion, so a redelivered message that can't be converted is counted too.
         if (message.NumDelivered > 1)
@@ -304,9 +370,11 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         {
             var failure = decoded.Failure.Value;
             NatsStreamingTelemetry.SetError(activity, failure.Kind.ToString());
-            LeaveUnacked(message);
+            ForgetPending(message);
             LogUndecodable(_providerName, ConsumerName, message.StreamSequence, failure.Kind, failure.Name);
-            return null;
+
+            // Decoding is deterministic: another delivery can't succeed, so the message goes to the dead letters now.
+            return new(Container: null, NatsDeadLetter.DecodeFailedReason);
         }
 
         var cloudEvent = decoded.CloudEvent;
@@ -319,12 +387,106 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         catch (ArgumentException)
         {
             NatsStreamingTelemetry.SetError(activity, "mapping");
-            LeaveUnacked(message);
-            LogUnmappable(_providerName, ConsumerName, message.StreamSequence, cloudEvent.Id);
-            return null;
+            ForgetPending(message);
+            LogUnmappable(_providerName, ConsumerName, message.StreamSequence, cloudEvent.Id, message.NumDelivered);
+
+            // The mapper may accept the event at a later delivery, so it's retried with the back-off until the last.
+            return message.NumDelivered >= (ulong)_maxDeliver
+                ? new(Container: null, NatsDeadLetter.MappingFailedReason)
+                : default;
         }
 
-        return new NatsBatchContainer(streamId, NextToken(message.StreamSequence), cloudEvent);
+        if (message.NumDelivered > (ulong)_maxDeliver)
+        {
+            // Delivered to Orleans MaxDeliver times already: the dead-letter publish of the last delivery failed, or
+            // the delivery was interrupted. The server doesn't limit the deliveries, so the provider does.
+            ForgetPending(message);
+            return new(Container: null, NatsDeadLetter.DeliveryFailedReason);
+        }
+
+        return new(new NatsBatchContainer(streamId, NextToken(message.StreamSequence), cloudEvent), DeadLetterReason: null);
+    }
+
+    /// <summary>
+    /// Gets the bound consumer, or binds it: Orleans calls Initialize only once, so a receiver whose Initialize failed
+    /// binds here. A failure propagates, so the pulling agent logs it and tries again.
+    /// </summary>
+    /// <returns>The consumer, or <see langword="null"/> if the receiver was shut down meanwhile.</returns>
+    private async Task<INatsPartitionConsumer?> GetOrBindConsumerAsync(CancellationToken cancellationToken)
+    {
+        if (_consumer is { } bound)
+        {
+            return bound;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        try
+        {
+            var consumer = await BindAsync(linked.Token);
+            return _stopped ? null : consumer;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Moves the dead letters of a fetch to the dead-letter stream, one at a time.
+    /// </summary>
+    /// <returns><see langword="false"/> if the receiver was shut down meanwhile, so the fetch returns nothing.</returns>
+    private async Task<bool> DeadLetterAllAsync(
+        List<(NatsReceivedMessage Message, string Reason)> deadLetters,
+        CancellationToken cancellationToken)
+    {
+        if (deadLetters.Count == 0)
+        {
+            return true;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        try
+        {
+            foreach (var (message, reason) in deadLetters)
+            {
+                await DeadLetterAsync(message, reason, linked.Token);
+                if (_stopped)
+                {
+                    return false;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Moves a message to the dead-letter stream, and terminates it once the dead-letter stream holds it. If the
+    /// publish fails, the message isn't terminated, so JetStream delivers it again.
+    /// </summary>
+    private async Task DeadLetterAsync(NatsReceivedMessage message, string reason, CancellationToken cancellationToken)
+    {
+        var result = await _deadLetters.PublishAsync(message, reason, ConsumerName, cancellationToken);
+        if (result.Failure is { } failure)
+        {
+            LogDeadLetterFailed(failure, _providerName, ConsumerName, message.StreamSequence, message.NumDelivered, reason);
+            return;
+        }
+
+        _metrics.RecordDeadLettered(ConsumerName, reason);
+        LogDeadLettered(_providerName, ConsumerName, message.StreamSequence, message.NumDelivered, reason);
+        try
+        {
+            await message.Acknowledger.TermAsync(cancellationToken);
+        }
+        catch (NatsException exception)
+        {
+            LogTermFailed(exception, _providerName, ConsumerName, message.StreamSequence);
+        }
     }
 
     /// <summary>
@@ -347,12 +509,10 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     }
 
     /// <summary>
-    /// Leaves a message the receiver can't deliver unacked, so JetStream delivers it again.
+    /// Forgets an earlier delivery of a message the receiver doesn't hand to Orleans, so that delivery is neither
+    /// acked nor kept alive by in-progress acks.
     /// </summary>
-    /// <remarks>
-    /// The dead-letter path (escendit/orleans-streaming-nats#22) takes over here.
-    /// </remarks>
-    private void LeaveUnacked(NatsReceivedMessage message) =>
+    private void ForgetPending(NatsReceivedMessage message) =>
         _pending.Remove(message.StreamSequence);
 
     private async Task SendInProgressAcksAsync(CancellationToken cancellationToken)
@@ -360,14 +520,14 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         var now = _timeProvider.GetUtcNow();
         foreach (var (streamSequence, pending) in _pending.ToArray())
         {
-            if (now - pending.LastActivity < GetAckWait(pending.NumDelivered) / 2)
+            if (now - pending.LastActivity < GetAckWait(pending.Message.NumDelivered) / 2)
             {
                 continue;
             }
 
             try
             {
-                await pending.Acknowledger.InProgressAsync(cancellationToken);
+                await pending.Message.Acknowledger.InProgressAsync(cancellationToken);
             }
             catch (NatsException exception)
             {
@@ -402,15 +562,21 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     }
 
     /// <summary>
+    /// A converted message: a container for Orleans, or the reason to move it to the dead-letter stream, or neither.
+    /// </summary>
+    /// <param name="Container">The container, or <see langword="null"/>.</param>
+    /// <param name="DeadLetterReason">The dead-letter reason, or <see langword="null"/>.</param>
+    private readonly record struct Conversion(NatsBatchContainer? Container, string? DeadLetterReason);
+
+    /// <summary>
     /// A message the receiver handed to Orleans and hasn't acked yet.
     /// </summary>
     /// <param name="Token">The token of the delivery's container.</param>
-    /// <param name="Acknowledger">Acknowledges the delivery.</param>
-    /// <param name="NumDelivered">The delivery count.</param>
+    /// <param name="Message">The delivery: its acknowledger and delivery count, and the subject, headers, and body
+    /// a failed last delivery is moved to the dead-letter stream with.</param>
     /// <param name="LastActivity">When the message was fetched, or last sent an in-progress ack.</param>
     private sealed record PendingMessage(
         NatsStreamSequenceToken Token,
-        INatsMessageAcknowledger Acknowledger,
-        ulong NumDelivered,
+        NatsReceivedMessage Message,
         DateTimeOffset LastActivity);
 }

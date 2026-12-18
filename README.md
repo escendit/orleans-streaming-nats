@@ -1,6 +1,41 @@
 # orleans-streaming-nats
 Orleans NATS Streaming
 
+## Retries and dead letters
+
+Nothing is dropped silently. Every message is retried with back-off, and parked in the dead-letter stream when it
+can't be delivered:
+
+- **A failed delivery** (Orleans gave up delivering it to a consumer, after retrying for
+  `StreamPullingAgentOptions.MaxEventDeliveryTime`) isn't acked, so JetStream delivers it again after the next
+  `BackOff` entry. The subscription isn't faulted. The message is delivered again to every subscription of its stream,
+  so consumers must tolerate duplicates.
+- **After the last delivery** (`MaxDeliver`, 6 by default), the message is published to the dead-letter stream
+  `DeadLetterStreamName` (`EVENTS_DLQ`), under `{DeadLetterSubjectPrefix}.{original subject}`
+  (`dlq.events.events.6.org-01.…`), and then terminated (`+TERM`).
+- **A message that can't be decoded** as a CloudEvent goes to the dead-letter stream at once.
+- **A CloudEvent that can't be mapped** to a stream is retried like a failed delivery, and goes to the dead-letter
+  stream after the last delivery.
+- **If the dead-letter publish fails**, the message isn't terminated: it stays in the event stream, and JetStream
+  delivers it again. While the dead-letter stream is unavailable, such messages are retried with the last `BackOff`
+  entry and count against `MaxAckPending`.
+
+The provider, not the server, enforces `MaxDeliver`: the durable consumers have no delivery limit, so a message whose
+dead-letter publish failed is delivered again instead of being dropped by the server.
+
+A dead-lettered message keeps its body and headers, except the `Nats-Expected-*` and `Nats-Rollup` headers, and gets
+these headers:
+
+| Header | Value |
+| --- | --- |
+| `escendit-dlq-reason` | `delivery-failed`, `decode-failed`, or `mapping-failed` |
+| `escendit-dlq-consumer` | The durable consumer the message came from |
+| `escendit-dlq-delivered` | How many times it was delivered |
+| `escendit-dlq-stream-seq` | Its stream sequence in the event stream |
+
+`Nats-Msg-Id` is kept, so the dead-letter stream drops a message that is dead-lettered twice within its duplicate
+window.
+
 ## Telemetry
 
 The provider emits traces and metrics under one name, `Escendit.Orleans.Streaming.Nats`
@@ -40,7 +75,7 @@ tags never do.
 | `messaging.client.sent.messages` | `{message}` | Every event the provider tried to publish | `orleans.stream.provider`, `escendit.streaming.nats.stream`, `messaging.system`, `messaging.operation.name`, and `error.type` on failure |
 | `escendit.streaming.nats.publish.rejected` | `{message}` | Every event rejected before publishing | `orleans.stream.provider`, `escendit.streaming.nats.reason`: `not_a_cloud_event`, `envelope`, `organization`, `mapping`, or `subject` |
 | `escendit.streaming.nats.receive.redelivered` | `{message}` | Every fetched message that JetStream delivered before | `orleans.stream.provider`, `messaging.consumer.group.name` |
-| `escendit.streaming.nats.dead_lettered` | `{message}` | Every message moved to the dead-letter stream. Not recorded yet: it's reserved for the dead-letter stream (#22) | `orleans.stream.provider`, `messaging.consumer.group.name`, `escendit.streaming.nats.reason` |
+| `escendit.streaming.nats.dead_lettered` | `{message}` | Every message stored in the dead-letter stream | `orleans.stream.provider`, `messaging.consumer.group.name`, `escendit.streaming.nats.reason`: `delivery-failed`, `decode-failed`, or `mapping-failed` |
 
 The meter is created with the host's `IMeterFactory`.
 

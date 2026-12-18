@@ -362,7 +362,7 @@ public sealed class NatsQueueAdapterTelemetryTests : IDisposable
         return new(
             context,
             _publisher,
-            new NatsQueueAdapterReceiverFactory(context, _queueMapper, _consumerClient),
+            new NatsQueueAdapterReceiverFactory(context, _queueMapper, _consumerClient, _publisher),
             TestContext.Current.CancellationToken);
     }
 

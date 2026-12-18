@@ -28,6 +28,25 @@ internal sealed class FakeNatsMessageAcknowledger : INatsMessageAcknowledger
     /// <value>The exception.</value>
     public Exception? Exception { get; set; }
 
+    /// <summary>
+    /// Gets the number of terms (<c>+TERM</c>).
+    /// </summary>
+    /// <value>The number of terms, failed ones included.</value>
+    public int Terms { get; private set; }
+
+    /// <summary>
+    /// Gets or sets the exception every term throws, or <see langword="null"/>.
+    /// </summary>
+    /// <value>The exception.</value>
+    public Exception? TermException { get; set; }
+
+    /// <summary>
+    /// Gets or sets a log that records every term as <c>term</c>, so a test can check its order against other calls,
+    /// or <see langword="null"/>.
+    /// </summary>
+    /// <value>The call log.</value>
+    public IList<string>? CallLog { get; set; }
+
     /// <inheritdoc />
     public ValueTask AckAsync(CancellationToken cancellationToken)
     {
@@ -40,5 +59,13 @@ internal sealed class FakeNatsMessageAcknowledger : INatsMessageAcknowledger
     {
         InProgressAcks++;
         return Exception is null ? ValueTask.CompletedTask : ValueTask.FromException(Exception);
+    }
+
+    /// <inheritdoc />
+    public ValueTask TermAsync(CancellationToken cancellationToken)
+    {
+        Terms++;
+        CallLog?.Add("term");
+        return TermException is null ? ValueTask.CompletedTask : ValueTask.FromException(TermException);
     }
 }

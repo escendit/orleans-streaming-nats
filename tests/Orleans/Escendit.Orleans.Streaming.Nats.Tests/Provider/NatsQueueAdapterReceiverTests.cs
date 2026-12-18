@@ -799,7 +799,8 @@ public sealed class NatsQueueAdapterReceiverTests : IDisposable
                 _loggerFactory.Add(_logger),
                 _meterFactory.CreateMetrics(ProviderName, options.StreamName)),
             Partition,
-            _client);
+            _client,
+            new FakeNatsJetStreamPublisher());
     }
 
     private async Task<NatsQueueAdapterReceiver> CreateInitializedReceiverAsync(NatsStreamOptions? options = null)

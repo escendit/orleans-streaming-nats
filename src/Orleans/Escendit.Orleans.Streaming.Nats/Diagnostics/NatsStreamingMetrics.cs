@@ -162,11 +162,8 @@ internal sealed class NatsStreamingMetrics
             new KeyValuePair<string, object?>(NatsStreamingTelemetry.MessagingConsumerGroupName, consumerName));
 
     /// <summary>
-    /// Records a message moved to the dead-letter stream.
+    /// Records a message stored in the dead-letter stream.
     /// </summary>
-    /// <remarks>
-    /// Nothing calls it yet: it's reserved for the dead-letter stream (#22).
-    /// </remarks>
     /// <param name="consumerName">The durable consumer the message came from.</param>
     /// <param name="reason">Why the message was dead-lettered, a low-cardinality value such as
     /// <c>decode-failed</c>.</param>

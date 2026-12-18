@@ -64,8 +64,8 @@ public class NatsConsumerConfigFactoryTests
     }
 
     /// <summary>
-    /// Every message is acked explicitly, delivery starts at the beginning of the stream, and the limits come from
-    /// the options.
+    /// Every message is acked explicitly, delivery starts at the beginning of the stream, and the ack-pending limit
+    /// comes from the options.
     /// </summary>
     [Fact]
     public void AckPolicyIsExplicitAndLimitsComeFromOptions()
@@ -76,8 +76,25 @@ public class NatsConsumerConfigFactoryTests
 
         Assert.Equal(ConsumerConfigAckPolicy.Explicit, config.AckPolicy);
         Assert.Equal(ConsumerConfigDeliverPolicy.All, config.DeliverPolicy);
-        Assert.Equal(4, config.MaxDeliver);
         Assert.Equal(250, config.MaxAckPending);
+    }
+
+    /// <summary>
+    /// The server doesn't limit the deliveries: the provider enforces <see cref="NatsStreamOptions.MaxDeliver"/>, so a
+    /// message whose dead-letter publish failed is delivered again instead of being dropped by the server.
+    /// </summary>
+    /// <param name="maxDeliver">The maximum number of deliveries of the options.</param>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    [InlineData(NatsStreamOptions.DefaultMaxDeliver)]
+    public void MaxDeliverIsUnlimitedOnTheServer(int maxDeliver)
+    {
+        var options = new NatsStreamOptions { MaxDeliver = maxDeliver, BackOff = [] };
+
+        var config = NatsConsumerConfigFactory.Create(options, 6);
+
+        Assert.Equal(-1, config.MaxDeliver);
     }
 
     /// <summary>
