@@ -161,29 +161,9 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// <inheritdoc />
     public async Task<IList<IBatchContainer>> GetQueueMessagesAsync(int maxCount, CancellationToken cancellationToken)
     {
-        if (_stopped)
+        if (_stopped || await GetOrBindConsumerAsync(cancellationToken) is not { } consumer)
         {
             return [];
-        }
-
-        if (_consumer is not { } consumer)
-        {
-            // Orleans calls Initialize only once: a receiver whose Initialize failed binds here. A failure propagates,
-            // so the pulling agent logs it and tries again.
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
-            try
-            {
-                consumer = await BindAsync(linked.Token);
-            }
-            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
-            {
-                return [];
-            }
-
-            if (_stopped)
-            {
-                return [];
-            }
         }
 
         await SendInProgressAcksAsync(cancellationToken);
@@ -425,6 +405,30 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         }
 
         return new(new NatsBatchContainer(streamId, NextToken(message.StreamSequence), cloudEvent), DeadLetterReason: null);
+    }
+
+    /// <summary>
+    /// Gets the bound consumer, or binds it: Orleans calls Initialize only once, so a receiver whose Initialize failed
+    /// binds here. A failure propagates, so the pulling agent logs it and tries again.
+    /// </summary>
+    /// <returns>The consumer, or <see langword="null"/> if the receiver was shut down meanwhile.</returns>
+    private async Task<INatsPartitionConsumer?> GetOrBindConsumerAsync(CancellationToken cancellationToken)
+    {
+        if (_consumer is { } bound)
+        {
+            return bound;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+        try
+        {
+            var consumer = await BindAsync(linked.Token);
+            return _stopped ? null : consumer;
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     /// <summary>
