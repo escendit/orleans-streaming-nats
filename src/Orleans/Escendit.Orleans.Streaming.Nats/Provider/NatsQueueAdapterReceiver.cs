@@ -159,7 +159,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             {
                 consumer = await BindAsync(linked.Token);
             }
-            catch (OperationCanceledException) when (_stopped)
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
             {
                 return [];
             }
@@ -185,7 +185,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             {
                 messages = await consumer.FetchNoWaitAsync(batchSize, linked.Token);
             }
-            catch (OperationCanceledException) when (_stopped)
+            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
             {
                 return [];
             }
