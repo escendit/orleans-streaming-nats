@@ -708,6 +708,7 @@ public class NatsCloudEventFormatterTests
     [InlineData("[]")]
     [InlineData("{\"specversion\":\"1.0\",\"source\":\"urn:escendit:sales\",\"type\":\"t\"}")]
     [InlineData("{\"specversion\":\"9.9\",\"id\":\"1\",\"source\":\"urn:escendit:sales\",\"type\":\"t\"}")]
+    [InlineData("{\"specversion\":\"1.0\",\"id\":\"1\",\"source\":\"urn:escendit:sales\",\"type\":\"t\",\"data_base64\":\"!!\"}")]
     public void DecodeFailsWithMalformedPayloadForInvalidStructuredJson(string payload)
     {
         // Arrange

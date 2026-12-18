@@ -238,13 +238,10 @@ internal sealed class NatsCloudEventFormatter
                 ContentTypeHeader);
         }
 
+        ContentType parsedContentType;
         try
         {
-            var cloudEvent = _formatter.DecodeStructuredModeMessage(
-                data,
-                new ContentType(contentType),
-                CloudEventAttributes.KnownExtensions);
-            return NatsCloudEventDecodeResult.Success(cloudEvent);
+            parsedContentType = new ContentType(contentType);
         }
         catch (FormatException)
         {
@@ -252,7 +249,16 @@ internal sealed class NatsCloudEventFormatter
                 NatsCloudEventDecodeFailureKind.UnsupportedContentType,
                 ContentTypeHeader);
         }
-        catch (Exception exception) when (exception is ArgumentException or JsonException)
+
+        try
+        {
+            var cloudEvent = _formatter.DecodeStructuredModeMessage(
+                data,
+                parsedContentType,
+                CloudEventAttributes.KnownExtensions);
+            return NatsCloudEventDecodeResult.Success(cloudEvent);
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or JsonException)
         {
             return NatsCloudEventDecodeResult.Failed(NatsCloudEventDecodeFailureKind.MalformedPayload);
         }
