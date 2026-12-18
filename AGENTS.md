@@ -81,6 +81,17 @@ scanning, and the job fails if any alert is high or critical (security severity 
 - **Review dependencies** (pull requests): fails on any new dependency with a known vulnerability, or on a license
   outside the allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC.
 
+`.github/workflows/conventional-commits.yml` runs on pull requests (opened, edited, synchronized, reopened) and in
+the merge queue. It checks the rules in *Commit messages* with `scripts/check-commit-message.sh --strict`. All three
+jobs are required checks on `main`:
+
+- **PR title**: checks the PR title. Editing the title re-runs it.
+- **Commit messages**: checks every non-merge commit in the PR (the only job with `pull-requests: read`).
+- **Checker tests**: runs `scripts/tests/check-commit-message.test.sh`.
+
+The workflow has no `paths` filter, because a required check that a path filter skips stays pending forever. PRs
+opened by `renovate[bot]` are exempt from the 72-character limit only (`RENOVATE_LOGIN` in the workflow).
+
 Workflow rules:
 
 - The workflow has `permissions: contents: read`. Grant more only per job, and only when that job needs it.
@@ -90,14 +101,16 @@ Workflow rules:
 
 ## Secrets
 
-Betterleaks runs in CI and as a [pre-commit](https://pre-commit.com) hook (`.pre-commit-config.yaml`). Install the hook
+Betterleaks runs in CI and as a [pre-commit](https://pre-commit.com) hook (`.pre-commit-config.yaml`). Install the hooks
 once per clone:
 
 ```sh
-pre-commit install
+pre-commit install    # installs the pre-commit (Betterleaks) and commit-msg (Conventional Commits) hooks
 ```
 
-After that, every commit scans the staged diff and is rejected if it contains a secret. To scan by hand:
+After that, every commit scans the staged diff and is rejected if it contains a secret, or if its message doesn't
+follow *Commit messages*. If you installed the hooks before the commit-msg hook existed, run `pre-commit install`
+again. To scan by hand:
 
 ```sh
 pre-commit run betterleaks                                # staged changes
@@ -125,3 +138,62 @@ betterleaks git . --config .gitleaks.toml --redact        # full history, like C
 - Do not suppress analyzer findings to make the build pass; fix the code. If a suppression really is
   justified, keep it local (`#pragma` or `[SuppressMessage]` with a `Justification`).
 - Do not use `ConfigureAwait(false)` in code that runs inside Orleans (grains, stream adapters and receivers).
+
+## Git & PR workflow
+
+### Commit messages
+
+Every PR title and every non-merge commit in a PR follows
+[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/). CI enforces this (see *Enforcement*
+below).
+
+```text
+<type>(<scope>)!: <summary>
+```
+
+- `<type>` is one of the types below. `(<scope>)` is optional. `!` marks a breaking change.
+- One space after the colon. The summary is in the imperative mood ("add", not "added" or "adds"), starts with a
+  lower-case letter or a digit, and has no trailing period.
+- The whole header is 72 characters or fewer, with no trailing whitespace.
+- The body and footers are free-form. Reference the issue there (`Closes #37`, `Refs #36`).
+
+| Type | Use for |
+| --- | --- |
+| `feat` | A new feature or public API |
+| `fix` | A bug fix, including bugs a review finds |
+| `refactor` | A code change with no behaviour change, including review clean-ups |
+| `perf` | A performance improvement |
+| `style` | Formatting only |
+| `test` | Adding or changing tests only |
+| `docs` | Documentation only |
+| `build` | Build configuration, packaging, and dependencies (`Directory.*.props`, lock files) |
+| `ci` | CI workflows and the scripts they run |
+| `chore` | Anything else that doesn't change the library or its tests |
+| `revert` | Reverting an earlier commit |
+
+- **Scopes are free-form**: one lower-case scope made of ASCII letters, digits and single hyphens, starting with a
+  letter, e.g. `feat(streaming): …`, `fix(subject-builder): …`. No empty `()`, and no lists such as `(a,b)`.
+- Revert with `revert: <original summary>`, not git's default `Revert "…"`.
+- The old `review:` and `qa:` prefixes are not types. Use `test:` for test-only changes, `refactor:` for review
+  clean-ups with no behaviour change, and `fix:` when a review finds a bug.
+- PRs are merged with merge commits. The checker skips merge commits, so every other commit in the PR must pass.
+  Squash `fixup!`, `squash!` and `amend!` commits (`git rebase -i --autosquash`) before merging; CI rejects them.
+
+**Enforcement.** `.github/workflows/conventional-commits.yml` runs `scripts/check-commit-message.sh` on every pull
+request. `PR title`, `Commit messages` and `Checker tests` are required checks on `main`. To check by hand:
+
+```sh
+scripts/check-commit-message.sh --title "feat(streaming): add queue adapter"   # a PR title
+scripts/check-commit-message.sh .git/COMMIT_EDITMSG                           # a message file
+scripts/tests/check-commit-message.test.sh                                    # the checker's tests
+```
+
+`pre-commit install` also installs a `commit-msg` hook that runs the checker on every commit (without `--strict`, so
+`fixup!` commits are allowed locally).
+
+**Renovate.** Renovate runs on every Escendit repository through the organization preset, with semantic commits
+enabled (`chore(deps): …`, `fix(deps): …`). Its titles can be longer than 72 characters, so a PR opened by
+`renovate[bot]` is exempt from the length limit, for its title and all of its commits, and only from that. The
+exemption depends on the PR author, which GitHub sets; never on the message text or the commit author.
+
+Keep the type table in sync with `TYPES` in `scripts/check-commit-message.sh`; the checker's tests fail if they drift.

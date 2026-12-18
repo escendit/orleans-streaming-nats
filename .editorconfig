@@ -36,6 +36,10 @@ indent_size = 2
 tab_width = 2
 indent_size = 2
 
+[*.sh]
+tab_width = 2
+indent_size = 2
+
 [*.{yml,yaml}]
 tab_width = 2
 indent_size = 2
