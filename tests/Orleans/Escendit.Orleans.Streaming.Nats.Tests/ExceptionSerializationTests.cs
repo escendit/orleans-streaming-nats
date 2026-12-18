@@ -17,30 +17,32 @@ public sealed class ExceptionSerializationTests : IDisposable
     private readonly ServiceProvider _services = new ServiceCollection().AddSerializer().BuildServiceProvider();
 
     /// <summary>
-    /// Gets an instance of every exception the publish path throws.
+    /// Gets the type of every exception the publish path throws. The theory data holds the types, not instances,
+    /// because xUnit can serialize a <see cref="Type"/> but not an <see cref="Exception"/>.
     /// </summary>
-    /// <returns>The exceptions.</returns>
-    public static TheoryData<Exception> Exceptions() =>
+    /// <returns>The exception types.</returns>
+    public static TheoryData<Type> ExceptionTypes() =>
     [
-        new OrganizationMismatchException("organization mismatch"),
-        new StreamMappingMismatchException("mapping mismatch"),
-        new NatsPublishException("publish failed"),
+        typeof(OrganizationMismatchException),
+        typeof(StreamMappingMismatchException),
+        typeof(NatsPublishException),
     ];
 
     /// <summary>
     /// An exception survives a round trip through the Orleans serializer with its type and message.
     /// </summary>
-    /// <param name="exception">The exception.</param>
+    /// <param name="exceptionType">The exception type; it has a constructor that takes the message.</param>
     [Theory]
-    [MemberData(nameof(Exceptions))]
-    public void ExceptionRoundTripsWithTypeAndMessage(Exception exception)
+    [MemberData(nameof(ExceptionTypes))]
+    public void ExceptionRoundTripsWithTypeAndMessage(Type exceptionType)
     {
-        ArgumentNullException.ThrowIfNull(exception);
+        ArgumentNullException.ThrowIfNull(exceptionType);
+        var exception = (Exception)Activator.CreateInstance(exceptionType, "the message")!;
         var serializer = _services.GetRequiredService<Serializer>();
 
         var copy = serializer.Deserialize<Exception>(serializer.SerializeToArray<Exception>(exception));
 
-        Assert.IsType(exception.GetType(), copy);
+        Assert.IsType(exceptionType, copy);
         Assert.Equal(exception.Message, copy.Message);
     }
 
