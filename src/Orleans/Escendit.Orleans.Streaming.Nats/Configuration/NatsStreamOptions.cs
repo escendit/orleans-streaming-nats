@@ -157,6 +157,16 @@ public sealed class NatsStreamOptions
     /// <value>
     /// Defaults to <c>6</c>: the first delivery and five redeliveries. Must be at least <c>1</c>.
     /// </value>
+    /// <remarks>
+    /// <para>
+    /// The provider enforces it, not the server: the durable consumers have no delivery limit, so a message whose
+    /// dead-letter publish failed is delivered again, and moved then, instead of being dropped by the server.
+    /// </para>
+    /// <para>
+    /// Each delivery is retried by Orleans first, for <c>StreamPullingAgentOptions.MaxEventDeliveryTime</c> (one
+    /// minute by default), before it counts as failed.
+    /// </para>
+    /// </remarks>
     public int MaxDeliver { get; set; } = DefaultMaxDeliver;
 
     /// <summary>
@@ -210,8 +220,13 @@ public sealed class NatsStreamOptions
     public int FetchBatchSize { get; set; } = DefaultFetchBatchSize;
 
     /// <summary>
-    /// Gets or sets the name of the JetStream stream that holds messages that failed every delivery.
+    /// Gets or sets the name of the JetStream stream that holds messages that failed every delivery, and messages that
+    /// can't be decoded.
     /// </summary>
+    /// <remarks>
+    /// A message is stored there only when this stream acknowledges it; otherwise it stays in <see cref="StreamName"/>
+    /// and is delivered again.
+    /// </remarks>
     /// <value>
     /// Defaults to <c>EVENTS_DLQ</c>. Must be a valid NATS name (see <see cref="StreamName"/>), and must differ from
     /// <see cref="StreamName"/> (ordinal comparison).
