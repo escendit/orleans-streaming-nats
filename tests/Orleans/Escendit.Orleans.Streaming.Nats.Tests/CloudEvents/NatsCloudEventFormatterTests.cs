@@ -512,7 +512,7 @@ public class NatsCloudEventFormatterTests
     {
         // Act
         var nullHeaders = _formatter.Decode(null, Encoding.UTF8.GetBytes(Data));
-        var emptyHeaders = _formatter.Decode(new NatsHeaders(), Encoding.UTF8.GetBytes(Data));
+        var emptyHeaders = _formatter.Decode([], Encoding.UTF8.GetBytes(Data));
 
         // Assert
         AssertFailure(nullHeaders, NatsCloudEventDecodeFailureKind.UnknownContentMode, null);

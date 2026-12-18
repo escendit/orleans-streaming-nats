@@ -3,6 +3,7 @@
 
 namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
+using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
@@ -35,6 +36,12 @@ internal static class NatsHeaderValueEncoding
     private const char FirstUnencoded = '!';
     private const char LastUnencoded = '~';
     private const string UpperHexDigits = "0123456789ABCDEF";
+
+    /// <summary>
+    /// The characters that are written as they are: U+0021–U+007E without double quote and percent.
+    /// </summary>
+    private static readonly SearchValues<char> Unencoded = SearchValues.Create(
+        "!#$&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~");
 
     /// <summary>
     /// Encodes a value for a NATS header.
@@ -105,18 +112,7 @@ internal static class NatsHeaderValueEncoding
         return TryPercentDecode(trimmed, out value);
     }
 
-    private static bool NeedsEncoding(string value)
-    {
-        foreach (var c in value)
-        {
-            if (NeedsEncoding(c))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    private static bool NeedsEncoding(string value) => value.AsSpan().ContainsAnyExcept(Unencoded);
 
     private static bool NeedsEncoding(char c) =>
         c is < FirstUnencoded or > LastUnencoded or DoubleQuote or Percent;
@@ -128,26 +124,30 @@ internal static class NatsHeaderValueEncoding
     private static bool TryUnquote(ReadOnlySpan<char> quoted, out string unquoted)
     {
         var builder = new StringBuilder(quoted.Length);
-        for (var i = 1; i < quoted.Length; i++)
+        var i = 1;
+        while (i < quoted.Length)
         {
             var c = quoted[i];
-            if (c == Backslash)
-            {
-                if (++i == quoted.Length)
-                {
-                    break;
-                }
-
-                builder.Append(quoted[i]);
-            }
-            else if (c == DoubleQuote)
+            if (c == DoubleQuote)
             {
                 unquoted = builder.ToString();
                 return i == quoted.Length - 1;
             }
+
+            if (c == Backslash)
+            {
+                if (i + 1 == quoted.Length)
+                {
+                    break;
+                }
+
+                builder.Append(quoted[i + 1]);
+                i += 2;
+            }
             else
             {
                 builder.Append(c);
+                i++;
             }
         }
 
@@ -166,11 +166,13 @@ internal static class NatsHeaderValueEncoding
 
         var bytes = new byte[encoded.Length];
         var count = 0;
-        for (var i = 0; i < encoded.Length; i++)
+        var i = 0;
+        while (i < encoded.Length)
         {
             if (encoded[i] != Percent)
             {
                 bytes[count++] = (byte)encoded[i];
+                i++;
                 continue;
             }
 
@@ -181,7 +183,7 @@ internal static class NatsHeaderValueEncoding
             }
 
             bytes[count++] = b;
-            i += 2;
+            i += 3;
         }
 
         var utf8 = bytes.AsSpan(0, count);

@@ -200,19 +200,8 @@ internal sealed class NatsCloudEventFormatter
         }
     }
 
-    private static string? MissingRequiredAttribute(CloudEvent cloudEvent)
-    {
-        var specVersion = cloudEvent.SpecVersion;
-        foreach (var attribute in specVersion.RequiredAttributes)
-        {
-            if (cloudEvent[attribute] is null)
-            {
-                return attribute.Name;
-            }
-        }
-
-        return null;
-    }
+    private static string? MissingRequiredAttribute(CloudEvent cloudEvent) =>
+        cloudEvent.SpecVersion.RequiredAttributes.FirstOrDefault(attribute => cloudEvent[attribute] is null)?.Name;
 
     /// <summary>
     /// Lower-cases the ASCII letters of a header name: NATS header names are case-insensitive, and CloudEvent
