@@ -7,26 +7,52 @@ using NATS.Client.JetStream;
 using NATS.Client.JetStream.Models;
 
 /// <summary>
-/// Creates and reads the JetStream stream of one test. The provider doesn't provision streams yet, so the tests
-/// create the stream before the silos start.
+/// Creates and reads the JetStream streams of one test. The provider's default is to verify the streams, not to
+/// provision them, so the tests create the streams before the silos start, like an operator would.
 /// </summary>
 internal static class NatsTestStream
 {
     /// <summary>
-    /// Creates the stream of a test: in memory, capturing <c>{SubjectPrefix}.&gt;</c>.
+    /// Creates the streams of a test, in memory: the event stream, capturing <c>{SubjectPrefix}.&gt;</c>, and the
+    /// dead-letter stream, capturing <c>{DeadLetterSubjectPrefix}.&gt;</c>.
     /// </summary>
     /// <param name="jetStream">The JetStream context.</param>
     /// <param name="names">The names of the test.</param>
+    /// <param name="cancellationToken">Cancels the requests.</param>
+    /// <returns>A task that completes when both streams exist.</returns>
+    public static async Task CreateAsync(INatsJSContext jetStream, NatsTestNames names, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(jetStream);
+        ArgumentNullException.ThrowIfNull(names);
+
+        await CreateAsync(jetStream, names.Stream, names.SubjectPrefix, cancellationToken);
+        await CreateAsync(jetStream, names.DeadLetterStream, names.DeadLetterSubjectPrefix, cancellationToken);
+    }
+
+    /// <summary>
+    /// Creates one stream in memory, capturing <c>{subjectPrefix}.&gt;</c>.
+    /// </summary>
+    /// <param name="jetStream">The JetStream context.</param>
+    /// <param name="streamName">The stream name.</param>
+    /// <param name="subjectPrefix">The subject prefix.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>A task that completes when the stream exists.</returns>
-    public static async Task CreateAsync(INatsJSContext jetStream, NatsTestNames names, CancellationToken cancellationToken) =>
+    public static async Task CreateAsync(
+        INatsJSContext jetStream,
+        string streamName,
+        string subjectPrefix,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(jetStream);
+
         await jetStream.CreateStreamAsync(
-            new StreamConfig(names.Stream, [$"{names.SubjectPrefix}.>"])
+            new StreamConfig(streamName, [$"{subjectPrefix}.>"])
             {
                 Storage = StreamConfigStorage.Memory,
                 DuplicateWindow = TimeSpan.FromMinutes(2),
             },
             cancellationToken);
+    }
 
     /// <summary>
     /// Gets the state of the stream of a test.

@@ -75,6 +75,8 @@ internal sealed class NatsTestCluster : IAsyncDisposable
             {
                 options.StreamName = names.Stream;
                 options.SubjectPrefix = names.SubjectPrefix;
+                options.DeadLetterStreamName = names.DeadLetterStream;
+                options.DeadLetterSubjectPrefix = names.DeadLetterSubjectPrefix;
                 configure?.Invoke(options);
             });
         });
@@ -83,7 +85,7 @@ internal sealed class NatsTestCluster : IAsyncDisposable
     }
 
     /// <summary>
-    /// Creates the test's stream, and starts a cluster on it.
+    /// Creates the test's streams, and starts a cluster on them.
     /// </summary>
     /// <param name="nats">The NATS server.</param>
     /// <param name="cancellationToken">Cancels the start.</param>
