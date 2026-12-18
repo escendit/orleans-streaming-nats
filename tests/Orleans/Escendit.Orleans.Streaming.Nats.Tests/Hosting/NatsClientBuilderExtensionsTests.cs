@@ -19,6 +19,7 @@ using Xunit;
 public sealed class NatsClientBuilderExtensionsTests
 {
     private const string ProviderName = "nats";
+    private const string OtherProviderName = "other";
 
     /// <summary>
     /// The extension registers a named stream provider whose queue adapter factory is the NATS one.
@@ -121,6 +122,44 @@ public sealed class NatsClientBuilderExtensionsTests
 
         var lifetime = services.GetRequiredKeyedService<NatsStreamProviderLifetime>(ProviderName);
         Assert.Contains(lifetime, GetParticipantsOfThisLibrary<IClusterClientLifecycle>(builder, services));
+    }
+
+    /// <summary>
+    /// The durable consumers of a provider are prefixed with the provider name by default, so two providers on one
+    /// stream don't share consumers.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ConsumerPrefixDefaultsToTheProviderName()
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName);
+        builder.AddNatsStreams(OtherProviderName);
+
+        await using var services = builder.Services.BuildServiceProvider();
+
+        var monitor = services.GetRequiredService<IOptionsMonitor<NatsStreamOptions>>();
+        Assert.Equal(ProviderName, monitor.Get(ProviderName).ConsumerPrefix);
+        Assert.Equal(OtherProviderName, monitor.Get(OtherProviderName).ConsumerPrefix);
+    }
+
+    /// <summary>
+    /// A configured consumer prefix replaces the default one, including an empty prefix.
+    /// </summary>
+    /// <param name="consumerPrefix">The configured prefix.</param>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Theory]
+    [InlineData("orders")]
+    [InlineData("")]
+    public async Task ConfiguredConsumerPrefixReplacesTheDefault(string consumerPrefix)
+    {
+        var builder = CreateBuilder();
+        builder.AddNatsStreams(ProviderName, options => options.ConsumerPrefix = consumerPrefix);
+
+        await using var services = builder.Services.BuildServiceProvider();
+
+        var monitor = services.GetRequiredService<IOptionsMonitor<NatsStreamOptions>>();
+        Assert.Equal(consumerPrefix, monitor.Get(ProviderName).ConsumerPrefix);
     }
 
     /// <summary>

@@ -131,7 +131,8 @@ public sealed class NatsStreamOptions
     /// <c>domain-server-6</c>.
     /// </summary>
     /// <value>
-    /// Defaults to the empty string: no prefix. Must not be <see langword="null"/>. A non-empty prefix must be a
+    /// Defaults to the empty string: no prefix. <c>AddNatsStreams</c> sets it to the provider name first, so providers on
+    /// the same stream don't share durable consumers; configure it to replace that. Must not be <see langword="null"/>. A non-empty prefix must be a
     /// valid NATS name (see <see cref="StreamName"/>), and the name of the last partition's consumer must not be
     /// longer than 255 UTF-8 bytes. Durable consumers are found by name, so changing the prefix starts new consumers.
     /// </value>

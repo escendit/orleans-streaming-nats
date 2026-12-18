@@ -23,6 +23,11 @@ internal static class NatsStreamProviderServices
     /// <param name="name">The provider name.</param>
     /// <remarks>
     /// <para>
+    /// The <see cref="NatsStreamOptions.ConsumerPrefix"/> of the provider defaults to the provider name, so providers on
+    /// the same stream don't share durable consumers. It's registered before the caller's configuration, which can
+    /// replace it.
+    /// </para>
+    /// <para>
     /// The named <see cref="NatsStreamOptions"/> are validated when the host starts, by
     /// <see cref="NatsStreamOptionsValidator"/>, and by a check that an <see cref="INatsConnection"/> is registered,
     /// keyed by the provider name or unkeyed. The check looks at the registrations only; it doesn't create the
@@ -37,6 +42,7 @@ internal static class NatsStreamProviderServices
     {
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<NatsStreamOptions>, NatsStreamOptionsValidator>());
         services.AddOptions<NatsStreamOptions>(name)
+            .Configure(options => options.ConsumerPrefix = name)
             .Validate<IServiceProviderIsKeyedService>(
                 (_, registrations) => registrations.IsKeyedService(typeof(INatsConnection), name)
                     || registrations.IsService(typeof(INatsConnection)),

@@ -22,6 +22,11 @@ using NATS.Client.Core;
 /// with a <see cref="DefaultCloudEventStreamIdMapper"/> for <see cref="NatsStreamOptions.TypePrefix"/>.
 /// </para>
 /// <para>
+/// The durable consumers of the provider are prefixed with the provider name
+/// (<see cref="NatsStreamOptions.ConsumerPrefix"/>), unless the prefix is configured. The provider name must then be a
+/// valid NATS name, like <see cref="NatsStreamOptions.StreamName"/>; for example, it must not contain <c>.</c>.
+/// </para>
+/// <para>
 /// The options are validated when the host starts: invalid options, or a missing connection, stop the start with an
 /// <see cref="Microsoft.Extensions.Options.OptionsValidationException"/> that names the provider.
 /// </para>
