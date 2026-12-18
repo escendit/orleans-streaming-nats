@@ -758,6 +758,89 @@ public class NatsCloudEventFormatterTests
         Assert.DoesNotContain("secret", description, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Binary data with a non-JSON, non-text content type round-trips as bytes.
+    /// </summary>
+    [Fact]
+    public void BinaryRoundTripKeepsBinaryData()
+    {
+        // Arrange
+        var cloudEvent = CreateCloudEvent();
+        cloudEvent.DataContentType = "application/octet-stream";
+        cloudEvent.Data = new byte[] { 0x00, 0xFF, 0x7F };
+        var message = _formatter.Encode(cloudEvent);
+
+        // Act
+        var result = _formatter.Decode(message.Headers, message.Data);
+
+        // Assert
+        Assert.True(result.IsSuccess, result.Failure?.ToString());
+        Assert.Equal(new byte[] { 0x00, 0xFF, 0x7F }, Assert.IsType<byte[]>(result.CloudEvent.Data));
+    }
+
+    /// <summary>
+    /// A <c>Content-Type</c> header with more than one value can't be decoded: the content mode would be ambiguous.
+    /// </summary>
+    [Fact]
+    public void DecodeFailsWithDuplicateHeaderForMultipleContentTypes()
+    {
+        // Arrange
+        var headers = MinimalBinaryHeaders();
+        headers[ContentTypeHeader] = new([DataContentType, "text/plain"]);
+
+        // Act
+        var result = _formatter.Decode(headers, ReadOnlyMemory<byte>.Empty);
+
+        // Assert
+        AssertFailure(result, NatsCloudEventDecodeFailureKind.DuplicateHeader, ContentTypeHeader);
+    }
+
+    /// <summary>
+    /// In binary mode, a <c>Content-Type</c> fallback that isn't a valid content type is an invalid
+    /// <c>datacontenttype</c>.
+    /// </summary>
+    [Fact]
+    public void DecodeFailsWithInvalidAttributeForUnparsableContentTypeFallback()
+    {
+        // Arrange
+        var headers = MinimalBinaryHeaders();
+        headers[ContentTypeHeader] = "not a content type";
+
+        // Act
+        var result = _formatter.Decode(headers, ReadOnlyMemory<byte>.Empty);
+
+        // Assert
+        AssertFailure(result, NatsCloudEventDecodeFailureKind.InvalidAttribute, "datacontenttype");
+    }
+
+    /// <summary>
+    /// A body in a charset .NET doesn't know can't be decoded, in either content mode.
+    /// </summary>
+    /// <param name="structured">Whether the message is in structured mode.</param>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DecodeFailsWithMalformedPayloadForUnknownCharset(bool structured)
+    {
+        // Arrange
+        NatsHeaders headers;
+        if (structured)
+        {
+            headers = new NatsHeaders { [ContentTypeHeader] = "application/cloudevents+json; charset=bogus" };
+        }
+        else
+        {
+            headers = MinimalBinaryHeaders();
+            headers["ce-datacontenttype"] = "text/plain;%20charset=bogus";
+        }
+
+        // Act
+        var result = _formatter.Decode(headers, Encoding.UTF8.GetBytes("{}"));
+
+        // Assert
+        AssertFailure(result, NatsCloudEventDecodeFailureKind.MalformedPayload, null);
+    }
+
     private static CloudEvent CreateCloudEvent() =>
         new(CloudEventAttributes.KnownExtensions)
         {
