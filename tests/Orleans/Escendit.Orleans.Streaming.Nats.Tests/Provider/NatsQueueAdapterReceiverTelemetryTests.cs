@@ -141,6 +141,32 @@ public sealed class NatsQueueAdapterReceiverTelemetryTests : IDisposable
     }
 
     /// <summary>
+    /// A message with a malformed <c>ce-tracestate</c> still gets a receive span in the event's trace, without the
+    /// trace state.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ReceiveSpanDropsMalformedTraceState()
+    {
+        using var receiver = await CreateInitializedReceiverAsync();
+        using var recorder = ActivityRecorder.ForTrace(_traceId);
+        Consumer.Enqueue(
+            Message(
+                41,
+                configure: cloudEvent =>
+                {
+                    cloudEvent[CloudEventAttributes.TraceParent] = TraceParent;
+                    cloudEvent[CloudEventAttributes.TraceState] = "Not A=valid tracestate";
+                }));
+
+        await FetchAsync(receiver);
+
+        var span = Assert.Single(recorder.Stopped);
+        Assert.Equal(_spanId, span.ParentSpanId);
+        Assert.Null(span.TraceStateString);
+    }
+
+    /// <summary>
     /// A message that can't be decoded still gets a receive span in the event's trace, marked as an error with the
     /// decode failure kind.
     /// </summary>

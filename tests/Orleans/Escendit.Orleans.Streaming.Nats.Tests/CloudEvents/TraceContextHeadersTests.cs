@@ -171,6 +171,59 @@ public class TraceContextHeadersTests
         Assert.False(TraceContextHeaders.TryRead(malformed, out _, out _));
     }
 
+    /// <summary>
+    /// A malformed <c>ce-tracestate</c> is dropped, and the <c>traceparent</c> is still read.
+    /// </summary>
+    [Fact]
+    public void TryReadDropsMalformedTraceStateButKeepsTraceParent()
+    {
+        var headers = new NatsHeaders
+        {
+            [TraceParentHeader] = ExistingTraceParent,
+            [TraceStateHeader] = NatsHeaderValueEncoding.Encode("Not A=valid tracestate"),
+        };
+
+        var found = TraceContextHeaders.TryRead(headers, out var traceParent, out var traceState);
+
+        Assert.True(found);
+        Assert.Equal(ExistingTraceParent, traceParent);
+        Assert.Null(traceState);
+    }
+
+    /// <summary>
+    /// A <c>ce-tracestate</c> longer than 512 characters is read without its last entries.
+    /// </summary>
+    [Fact]
+    public void TryReadTruncatesOversizedTraceState()
+    {
+        var entries = Enumerable.Range(0, 10).Select(index => $"k{index}={new string('v', 60)}").ToArray();
+        var headers = new NatsHeaders
+        {
+            [TraceParentHeader] = ExistingTraceParent,
+            [TraceStateHeader] = NatsHeaderValueEncoding.Encode(string.Join(',', entries)),
+        };
+
+        TraceContextHeaders.TryRead(headers, out _, out var traceState);
+
+        Assert.Equal(string.Join(',', entries.Take(8)), traceState);
+    }
+
+    /// <summary>
+    /// The malformed trace state of an activity isn't added, but its <c>traceparent</c> is.
+    /// </summary>
+    [Fact]
+    public void MalformedTraceStateOfActivityIsNotAdded()
+    {
+        var headers = new NatsHeaders();
+        using var activity = StartActivity();
+        activity.TraceStateString = "Not A=valid tracestate";
+
+        TraceContextHeaders.AddIfMissing(headers, activity);
+
+        Assert.Equal(activity.Id, Assert.Single(headers[TraceParentHeader]));
+        Assert.False(headers.ContainsKey(TraceStateHeader));
+    }
+
     private static Activity StartActivity()
     {
         var activity = new Activity("test");

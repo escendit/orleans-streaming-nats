@@ -11,6 +11,7 @@ using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using Escendit.Orleans.Streaming.Nats.Provider;
 using global::Orleans.Runtime;
+using global::Orleans.Streams;
 using NATS.Client.Core;
 using Xunit;
 
@@ -112,6 +113,31 @@ public sealed class NatsQueueAdapterTelemetryTests : IDisposable
         var link = Assert.Single(Assert.Single(recorder.Stopped).Links);
         Assert.Equal("4bf92f3577b34da6a3ce929d0e0e4736", link.Context.TraceId.ToHexString());
         Assert.Equal("00f067aa0ba902b7", link.Context.SpanId.ToHexString());
+    }
+
+    /// <summary>
+    /// An event with a malformed <c>tracestate</c> is linked without it, and the event itself is published
+    /// unchanged.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task EventWithMalformedTraceStateIsLinkedWithoutIt()
+    {
+        var adapter = CreateAdapter();
+        var cloudEvent = CreateEvent();
+        cloudEvent[CloudEventAttributes.TraceParent] = ExistingTraceParent;
+        cloudEvent[CloudEventAttributes.TraceState] = "Not A=valid tracestate";
+        using var parent = ActivityRecorder.StartParent();
+        using var recorder = ActivityRecorder.ForTrace(parent.TraceId);
+
+        await adapter.QueueMessageBatchAsync(PlacedStream, [cloudEvent], null, []);
+
+        var link = Assert.Single(Assert.Single(recorder.Stopped).Links);
+        Assert.Equal("4bf92f3577b34da6a3ce929d0e0e4736", link.Context.TraceId.ToHexString());
+        Assert.Null(link.Context.TraceState);
+        Assert.Equal(
+            NatsHeaderValueEncoding.Encode("Not A=valid tracestate"),
+            Assert.Single(Assert.Single(_publisher.Published).Headers["ce-tracestate"]));
     }
 
     /// <summary>
@@ -219,6 +245,43 @@ public sealed class NatsQueueAdapterTelemetryTests : IDisposable
         Assert.Equal(ProviderName, measurement.Tags["orleans.stream.provider"]);
         Assert.Equal(expectedTag, measurement.Tags["escendit.streaming.nats.reason"]);
         Assert.Empty(metrics.Get("messaging.client.sent.messages"));
+    }
+
+    /// <summary>
+    /// The receive span of a published event is a child of its publish span: the trace context, its
+    /// <c>tracestate</c> included, survives the headers the adapter writes and the receiver reads.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ReceiveSpanOfPublishedEventIsChildOfPublishSpan()
+    {
+        var adapter = CreateAdapter();
+        using var parent = ActivityRecorder.StartParent();
+        parent.TraceStateString = "congo=t61rcWkgMzE,rojo=00f067aa0ba902b7";
+        using var recorder = ActivityRecorder.ForTrace(parent.TraceId);
+        await adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []);
+        var published = Assert.Single(_publisher.Published);
+        using var receiver = (NatsQueueAdapterReceiver)adapter.CreateReceiver(_queueMapper.GetQueueForStream(PlacedStream));
+        await receiver.Initialize(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        _consumerClient.Consumer.Enqueue(
+            new NatsReceivedMessage(
+                published.Subject,
+                published.Headers,
+                published.Data,
+                StreamSequence: 1,
+                NumDelivered: 1,
+                new FakeNatsMessageAcknowledger()));
+
+        await receiver.GetQueueMessagesAsync(
+            QueueAdapterConstants.UNLIMITED_GET_QUEUE_MSG,
+            TestContext.Current.CancellationToken);
+
+        var spans = recorder.Stopped;
+        Assert.Equal(["publish", "receive"], spans.Select(span => span.DisplayName));
+        var (publish, receive) = (spans[0], spans[1]);
+        Assert.Equal(publish.TraceId, receive.TraceId);
+        Assert.Equal(publish.SpanId, receive.ParentSpanId);
+        Assert.Equal(parent.TraceStateString, receive.TraceStateString);
     }
 
     private static CloudEvent CreateEvent(

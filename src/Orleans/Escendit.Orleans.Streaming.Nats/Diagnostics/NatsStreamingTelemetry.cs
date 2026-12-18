@@ -121,7 +121,8 @@ public static class NatsStreamingTelemetry
     /// <param name="messageId">The CloudEvent <c>id</c>.</param>
     /// <param name="traceParent">The event's own <c>traceparent</c>, or <see langword="null"/>. A valid one is
     /// linked.</param>
-    /// <param name="traceState">The event's own <c>tracestate</c>, or <see langword="null"/>.</param>
+    /// <param name="traceState">The event's own <c>tracestate</c>, or <see langword="null"/>. The link gets it after
+    /// <see cref="TraceStateSanitizer"/>.</param>
     /// <returns>The span, or <see langword="null"/> if nothing samples it.</returns>
     internal static Activity? StartPublish(string subject, string messageId, string? traceParent, string? traceState)
     {
@@ -131,7 +132,8 @@ public static class NatsStreamingTelemetry
         }
 
         ActivityLink[]? links = null;
-        if (traceParent is not null && ActivityContext.TryParse(traceParent, traceState, isRemote: true, out var linked))
+        if (traceParent is not null
+            && ActivityContext.TryParse(traceParent, TraceStateSanitizer.Sanitize(traceState), isRemote: true, out var linked))
         {
             links = [new ActivityLink(linked)];
         }
@@ -153,7 +155,7 @@ public static class NatsStreamingTelemetry
 
     /// <summary>
     /// Starts the consumer span of a received message. Its parent is the message's <c>ce-traceparent</c> and
-    /// <c>ce-tracestate</c>, read before the CloudEvent is decoded; without a valid <c>ce-traceparent</c>, it's
+    /// <c>ce-tracestate</c> (after <see cref="TraceStateSanitizer"/>), read before the CloudEvent is decoded; without a valid <c>ce-traceparent</c>, it's
     /// <see cref="Activity.Current"/>, which the pulling agent doesn't have, so the span is a root.
     /// </summary>
     /// <param name="headers">The message headers, or <see langword="null"/>.</param>

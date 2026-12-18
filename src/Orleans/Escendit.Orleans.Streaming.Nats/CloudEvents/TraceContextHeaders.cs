@@ -30,7 +30,8 @@ internal static class TraceContextHeaders
 
     /// <summary>
     /// Adds <c>ce-traceparent</c> and <c>ce-tracestate</c> from an activity, if the headers have no
-    /// <c>ce-traceparent</c>.
+    /// <c>ce-traceparent</c>. The trace state goes through <see cref="TraceStateSanitizer"/>: a malformed one isn't
+    /// added, and one that is too long loses entries.
     /// </summary>
     /// <param name="headers">The headers of a CloudEvent encoded in binary mode.</param>
     /// <param name="activity">The activity, usually <see cref="Activity.Current"/>, or <see langword="null"/>.</param>
@@ -46,9 +47,9 @@ internal static class TraceContextHeaders
         }
 
         headers[TraceParentHeader] = NatsHeaderValueEncoding.Encode(traceParent);
-        if (!string.IsNullOrEmpty(activity.TraceStateString))
+        if (TraceStateSanitizer.Sanitize(activity.TraceStateString) is { } traceState)
         {
-            headers[TraceStateHeader] = NatsHeaderValueEncoding.Encode(activity.TraceStateString);
+            headers[TraceStateHeader] = NatsHeaderValueEncoding.Encode(traceState);
         }
     }
 
@@ -58,8 +59,8 @@ internal static class TraceContextHeaders
     /// </summary>
     /// <param name="headers">The headers, or <see langword="null"/>.</param>
     /// <param name="traceParent">The decoded <c>traceparent</c>, or <see langword="null"/>. It isn't validated.</param>
-    /// <param name="traceState">The decoded <c>tracestate</c>, or <see langword="null"/> if there is none or it is
-    /// malformed.</param>
+    /// <param name="traceState">The decoded <c>tracestate</c> after <see cref="TraceStateSanitizer"/>, or
+    /// <see langword="null"/> if there is none or it is malformed.</param>
     /// <returns><see langword="true"/> if the headers have exactly one well-formed <c>ce-traceparent</c>.</returns>
     public static bool TryRead(
         NatsHeaders? headers,
@@ -76,7 +77,7 @@ internal static class TraceContextHeaders
         traceParent = parent;
         if (TryReadSingle(headers, TraceStateHeader, out var state))
         {
-            traceState = state;
+            traceState = TraceStateSanitizer.Sanitize(state);
         }
 
         return true;

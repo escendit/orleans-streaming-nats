@@ -25,6 +25,11 @@ messaging attributes: `messaging.system` (`nats`), `messaging.operation.type`, `
 `messaging.consumer.group.name`, `messaging.nats.stream.sequence`, and `messaging.nats.message.delivery_count`. A
 failure marks the span as an error with `error.type` only.
 
+The provider applies the W3C Trace Context limits to every `tracestate` it puts on a span, a link, or a header that it
+adds. A `tracestate` with a malformed entry or more than 32 entries is dropped, but the `traceparent` is kept. One
+longer than 512 characters loses whole entries: those longer than 128 characters first, then the last ones. An event's
+own `ce-tracestate` is part of the event, so it's published unchanged.
+
 `messaging.destination.name` is the NATS subject, which holds the organization and the aggregate ID. Logs and metric
 tags never do.
 
