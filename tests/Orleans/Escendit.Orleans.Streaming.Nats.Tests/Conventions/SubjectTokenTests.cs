@@ -108,7 +108,8 @@ public class SubjectTokenTests
     [InlineData("a.b.c")]
     public void ValidSubjectIsAccepted(string value)
     {
-        SubjectToken.ThrowIfInvalidSubject(value);
+        var exception = Record.Exception(() => SubjectToken.ThrowIfInvalidSubject(value));
+        Assert.Null(exception);
     }
 
     /// <summary>
