@@ -98,10 +98,10 @@ internal sealed class NatsSubjectBuilder
         ArgumentNullException.ThrowIfNull(cloudEvent);
 
         return Build(
-            GetRequiredString(cloudEvent, cloudEvent.SpecVersion.TypeAttribute.Name),
-            GetRequiredString(cloudEvent, CloudEventAttributes.Organization),
-            GetRequiredString(cloudEvent, cloudEvent.SpecVersion.SubjectAttribute.Name),
-            GetRequiredString(cloudEvent, CloudEventAttributes.PartitionKey));
+            CloudEventAttributes.GetRequiredString(cloudEvent, cloudEvent.SpecVersion.TypeAttribute.Name),
+            CloudEventAttributes.GetRequiredString(cloudEvent, CloudEventAttributes.Organization),
+            CloudEventAttributes.GetRequiredString(cloudEvent, cloudEvent.SpecVersion.SubjectAttribute.Name),
+            CloudEventAttributes.GetRequiredString(cloudEvent, CloudEventAttributes.PartitionKey));
     }
 
     /// <summary>
@@ -161,16 +161,4 @@ internal sealed class NatsSubjectBuilder
             throw new ArgumentException($"Type prefix '{typePrefix}' {violation}.", nameof(typePrefix));
         }
     }
-
-    private static string GetRequiredString(CloudEvent cloudEvent, string attributeName) =>
-        cloudEvent[attributeName] switch
-        {
-            string value => value,
-            null => throw new ArgumentException(
-                $"CloudEvent attribute '{attributeName}' is required.",
-                nameof(cloudEvent)),
-            _ => throw new ArgumentException(
-                $"CloudEvent attribute '{attributeName}' must be a string.",
-                nameof(cloudEvent)),
-        };
 }
