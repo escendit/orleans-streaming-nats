@@ -5,7 +5,9 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="CloudNative.CloudEvents" />
+    <PackageReference Include="CloudNative.CloudEvents.SystemTextJson" />
     <PackageReference Include="Microsoft.Orleans.Streaming" />
+    <PackageReference Include="NATS.Client.Core" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Escendit.Orleans.Streaming.Nats.Tests" />
