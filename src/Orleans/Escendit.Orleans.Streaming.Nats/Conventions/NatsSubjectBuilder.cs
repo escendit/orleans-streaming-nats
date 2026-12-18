@@ -5,6 +5,7 @@ namespace Escendit.Orleans.Streaming.Nats.Conventions;
 
 using System.Globalization;
 using CloudNative.CloudEvents;
+using Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 /// <summary>
 /// Builds the NATS subject of a CloudEvent:
@@ -39,16 +40,6 @@ internal sealed class NatsSubjectBuilder
     /// The default type prefix.
     /// </summary>
     public const string DefaultTypePrefix = "com.escendit.";
-
-    /// <summary>
-    /// The name of the CloudEvent extension attribute that holds the organization.
-    /// </summary>
-    internal const string OrganizationAttribute = "organization";
-
-    /// <summary>
-    /// The name of the CloudEvent extension attribute that holds the partition key.
-    /// </summary>
-    internal const string PartitionKeyAttribute = "partitionkey";
 
     /// <summary>
     /// The number of tokens in a type without its prefix: <c>{domain}.{entity}.{event}.v{major}</c>.
@@ -113,9 +104,9 @@ internal sealed class NatsSubjectBuilder
 
         return Build(
             GetRequiredString(cloudEvent, cloudEvent.SpecVersion.TypeAttribute.Name),
-            GetRequiredString(cloudEvent, OrganizationAttribute),
+            GetRequiredString(cloudEvent, CloudEventAttributes.Organization),
             GetRequiredString(cloudEvent, cloudEvent.SpecVersion.SubjectAttribute.Name),
-            GetRequiredString(cloudEvent, PartitionKeyAttribute));
+            GetRequiredString(cloudEvent, CloudEventAttributes.PartitionKey));
     }
 
     /// <summary>

@@ -4,6 +4,7 @@
 namespace Escendit.Orleans.Streaming.Nats.Tests.Conventions;
 
 using CloudNative.CloudEvents;
+using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Conventions;
 using Xunit;
 
@@ -198,7 +199,7 @@ public class NatsSubjectBuilderTests
         Assert.Equal("subject", Assert.Throws<ArgumentException>(() => builder.Build(withSubject)).ParamName);
 
         var withOrganization = CreateExampleEvent();
-        withOrganization[NatsSubjectBuilder.OrganizationAttribute] = token;
+        withOrganization[CloudEventAttributes.Organization] = token;
         Assert.Equal("organization", Assert.Throws<ArgumentException>(() => builder.Build(withOrganization)).ParamName);
     }
 
@@ -312,7 +313,7 @@ public class NatsSubjectBuilderTests
     {
         var builder = new NatsSubjectBuilder();
         var partitionKey = CloudEventAttribute.CreateExtension(
-            NatsSubjectBuilder.PartitionKeyAttribute,
+            CloudEventAttributes.PartitionKey,
             CloudEventAttributeType.Integer);
         var cloudEvent = CreateExampleEvent(partitionKey);
         cloudEvent[partitionKey] = 42;
@@ -394,10 +395,10 @@ public class NatsSubjectBuilderTests
             Type = ExampleType,
             Subject = ExampleSubject,
         };
-        cloudEvent[NatsSubjectBuilder.OrganizationAttribute] = ExampleOrganization;
+        cloudEvent[CloudEventAttributes.Organization] = ExampleOrganization;
         if (extensionAttributes.Length == 0)
         {
-            cloudEvent[NatsSubjectBuilder.PartitionKeyAttribute] = ExamplePartitionKey;
+            cloudEvent[CloudEventAttributes.PartitionKey] = ExamplePartitionKey;
         }
 
         return cloudEvent;

@@ -38,11 +38,6 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 internal sealed class CloudEventEnvelopeValidator
 {
     /// <summary>
-    /// The name of the CloudEvent extension attribute that holds the W3C trace context.
-    /// </summary>
-    internal const string TraceParentAttribute = "traceparent";
-
-    /// <summary>
     /// The delimiter between the fields of a W3C <c>traceparent</c>: <c>{version}-{trace-id}-{parent-id}-{flags}</c>.
     /// </summary>
     private const char TraceParentDelimiter = '-';
@@ -99,10 +94,10 @@ internal sealed class CloudEventEnvelopeValidator
         CheckSet(cloudEvent, specVersion.DataContentTypeAttribute.Name, ref violations);
         CheckSet(cloudEvent, specVersion.DataSchemaAttribute.Name, ref violations);
         CheckString(cloudEvent, specVersion.SubjectAttribute.Name, ref violations);
-        CheckString(cloudEvent, NatsSubjectBuilder.PartitionKeyAttribute, ref violations);
-        CheckString(cloudEvent, NatsSubjectBuilder.OrganizationAttribute, ref violations);
+        CheckString(cloudEvent, CloudEventAttributes.PartitionKey, ref violations);
+        CheckString(cloudEvent, CloudEventAttributes.Organization, ref violations);
 
-        if (RequireTraceParent || cloudEvent[TraceParentAttribute] is not null)
+        if (RequireTraceParent || cloudEvent[CloudEventAttributes.TraceParent] is not null)
         {
             CheckTraceParent(cloudEvent, ref violations);
         }
@@ -123,10 +118,10 @@ internal sealed class CloudEventEnvelopeValidator
 
     private static void CheckTraceParent(CloudEvent cloudEvent, ref List<CloudEventEnvelopeViolation>? violations)
     {
-        if (CheckString(cloudEvent, TraceParentAttribute, ref violations) is { } traceParent
+        if (CheckString(cloudEvent, CloudEventAttributes.TraceParent, ref violations) is { } traceParent
             && !IsW3CTraceParent(traceParent))
         {
-            Add(ref violations, TraceParentAttribute, CloudEventEnvelopeViolationKind.InvalidFormat);
+            Add(ref violations, CloudEventAttributes.TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat);
         }
     }
 
