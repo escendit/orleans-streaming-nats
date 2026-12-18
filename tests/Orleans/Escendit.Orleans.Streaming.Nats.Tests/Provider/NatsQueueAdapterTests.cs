@@ -14,6 +14,8 @@ using global::Orleans.Providers.Streams.Common;
 using global::Orleans.Runtime;
 using global::Orleans.Streams;
 using Microsoft.Extensions.Logging;
+using NATS.Client.Core;
+using NATS.Client.JetStream;
 using Xunit;
 
 /// <summary>
@@ -304,14 +306,109 @@ public sealed class NatsQueueAdapterTests : IDisposable
     }
 
     /// <summary>
-    /// A failure of the NATS client, such as no responders, reaches the producer unchanged.
+    /// A failure of the NATS client, such as no connection or no responders, reaches the producer as a
+    /// <see cref="NatsPublishException"/> that names the event and keeps the failure as its inner exception, so a
+    /// producer catches one type for every publish failure.
     /// </summary>
     /// <returns>A task that completes when the test is done.</returns>
     [Fact]
-    public async Task PublisherExceptionPropagates()
+    public async Task NatsClientFailureThrowsNatsPublishException()
     {
         var adapter = CreateAdapter();
-        var failure = new InvalidOperationException("no responders");
+        var failure = new NatsException("can not connect uris: nats://127.0.0.1:4222");
+        _publisher.Exception = failure;
+
+        var exception = await Assert.ThrowsAsync<NatsPublishException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent(id: "evt-1")], null, []));
+
+        Assert.Same(failure, exception.InnerException);
+        Assert.Contains("evt-1", exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The message of a wrapped failure doesn't repeat the client's message, which can hold a server URL with
+    /// credentials; the client's message stays on the inner exception.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task WrappedFailureDoesNotRepeatTheClientMessage()
+    {
+        var adapter = CreateAdapter();
+        _publisher.Exception = new NatsException("can not connect uris: nats://user:placeholder@127.0.0.1:4222");
+
+        var exception = await Assert.ThrowsAsync<NatsPublishException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []));
+
+        Assert.DoesNotContain("placeholder", exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A JetStream failure of the NATS client is wrapped too: <see cref="NatsJSException"/> is a
+    /// <see cref="NatsException"/>.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task JetStreamClientFailureThrowsNatsPublishException()
+    {
+        var adapter = CreateAdapter();
+        var failure = new NatsJSException("no response from stream");
+        _publisher.Exception = failure;
+
+        var exception = await Assert.ThrowsAsync<NatsPublishException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []));
+
+        Assert.Same(failure, exception.InnerException);
+    }
+
+    /// <summary>
+    /// When the NATS client fails in the middle of a batch, the events before are published and the rest isn't.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task NatsClientFailureStopsTheBatch()
+    {
+        var adapter = CreateAdapter();
+        _publisher.Ack = index => index == 1
+            ? throw new NatsException("connection lost")
+            : new("EVENTS", (ulong)index + 1, Duplicate: false);
+
+        var exception = await Assert.ThrowsAsync<NatsPublishException>(
+            () => adapter.QueueMessageBatchAsync(
+                PlacedStream,
+                [CreateEvent(id: "evt-1"), CreateEvent(id: "evt-2"), CreateEvent(id: "evt-3")],
+                null,
+                []));
+
+        Assert.Contains("evt-2", exception.Message, StringComparison.Ordinal);
+        Assert.Equal(2, _publisher.Published.Count);
+    }
+
+    /// <summary>
+    /// A cancelled publish stays a cancellation: it isn't a publish failure.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task PublisherCancellationPropagatesUnchanged()
+    {
+        var adapter = CreateAdapter();
+        var cancellation = new OperationCanceledException();
+        _publisher.Exception = cancellation;
+
+        var exception = await Assert.ThrowsAsync<OperationCanceledException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [CreateEvent()], null, []));
+
+        Assert.Same(cancellation, exception);
+    }
+
+    /// <summary>
+    /// An exception that doesn't come from the NATS client, such as a bug, reaches the producer unchanged.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task NonNatsPublisherExceptionPropagatesUnchanged()
+    {
+        var adapter = CreateAdapter();
+        var failure = new InvalidOperationException("unexpected");
         _publisher.Exception = failure;
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
