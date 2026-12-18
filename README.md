@@ -21,9 +21,12 @@ at once.
 - **`ProvisionStreams = true`**: the provider creates a missing stream with its subject, file storage, limits
   retention, and `DuplicateWindow`. It merges an existing stream instead of replacing it: the settings and subjects an
   operator chose (replicas, max age, limits, other subjects) are kept, the subject is added if no subject of the stream
-  covers it, and the duplicate window is set. NATS can't change the storage or retention of an existing stream, so a
-  stream with other values stops the start. Recreate it, or manage it yourself and turn provisioning off. The
-  connection also needs `$JS.API.STREAM.CREATE.<stream>` and `$JS.API.STREAM.UPDATE.<stream>`.
+  covers it, and the duplicate window is set. When a stream can't be merged, it's verified instead: a stream that
+  captures the subject is used as it is, with a warning, and any other stream stops the start. That's the case when
+  its storage or retention differs (NATS can't change those on an existing stream), or when the connection may not
+  create or update it. Several silos or providers can provision the same stream at once: a stream another one created
+  first is merged, and a subject another one's update dropped is added again. The connection also needs
+  `$JS.API.STREAM.CREATE.<stream>` and `$JS.API.STREAM.UPDATE.<stream>` for the provider to create and merge streams.
 
 Only silos check the streams. Clients only publish, and don't need these permissions.
 

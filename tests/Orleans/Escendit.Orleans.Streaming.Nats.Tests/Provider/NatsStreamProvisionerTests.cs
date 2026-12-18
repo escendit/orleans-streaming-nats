@@ -20,6 +20,7 @@ public sealed class NatsStreamProvisionerTests
     private const string EventSubject = "events.>";
     private const string DeadLetterStream = "EVENTS_DLQ";
     private const string DeadLetterSubject = "dlq.events.>";
+    private const int NotMergedEventId = 25;
 
     private readonly FakeNatsJetStreamStreamClient _client = new();
     private readonly FakeLogger<NatsStreamProvisioner> _logger = new();
@@ -373,8 +374,8 @@ public sealed class NatsStreamProvisionerTests
     }
 
     /// <summary>
-    /// With provisioning on, an existing stream whose storage or retention differs stops the start: NATS can't
-    /// change either on an existing stream, so the provider doesn't try.
+    /// With provisioning on, an existing stream whose storage or retention differs can't be merged, because NATS can't
+    /// change either on an existing stream. If it doesn't capture the subject, it stops the start.
     /// </summary>
     /// <param name="storage">The storage of the existing stream.</param>
     /// <param name="retention">The retention of the existing stream.</param>
@@ -384,23 +385,135 @@ public sealed class NatsStreamProvisionerTests
     [InlineData(StreamConfigStorage.Memory, StreamConfigRetention.Limits, "the storage 'Memory', but the provider provisions 'File'")]
     [InlineData(StreamConfigStorage.File, StreamConfigRetention.Workqueue, "the retention 'Workqueue', but the provider provisions 'Limits'")]
     [InlineData(StreamConfigStorage.File, StreamConfigRetention.Interest, "the retention 'Interest', but the provider provisions 'Limits'")]
-    public async Task ProvisioningFailsWhenAnExistingStreamHasOtherStorageOrRetention(
+    public async Task ProvisioningFailsWhenAnExistingStreamHasOtherStorageOrRetentionAndDoesNotCaptureTheSubject(
         StreamConfigStorage storage,
         StreamConfigRetention retention,
         string setting)
     {
         AddBothStreams();
-        _client.Add(new StreamConfig(EventStream, [EventSubject]) { Storage = storage, Retention = retention });
+        _client.Add(new StreamConfig(EventStream, ["other.>"]) { Storage = storage, Retention = retention });
 
         var exception = await Assert.ThrowsAsync<OrleansConfigurationException>(
             () => CreateProvisioner(options => options.ProvisionStreams = true)
                 .EnsureStreamsAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal(
-            $"NATS stream provider '{ProviderName}': stream '{EventStream}' has {setting}, and NATS can't change it on an "
-            + "existing stream. Recreate the stream, or manage it yourself and turn ProvisionStreams off.",
+            $"NATS stream provider '{ProviderName}': stream '{EventStream}' doesn't capture the subject '{EventSubject}' "
+            + $"(its subjects: 'other.>'), and can't be merged: it has {setting}, and NATS can't change that on an "
+            + "existing stream. Add the subject to the stream, or recreate it.",
             exception.Message);
         Assert.Empty(_client.Updated);
+    }
+
+    /// <summary>
+    /// With provisioning on, an existing stream whose storage or retention differs, but that captures the subject, is
+    /// used as it is: it isn't updated, and a warning says why it wasn't merged.
+    /// </summary>
+    /// <param name="storage">The storage of the existing stream.</param>
+    /// <param name="retention">The retention of the existing stream.</param>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Theory]
+    [InlineData(StreamConfigStorage.Memory, StreamConfigRetention.Limits)]
+    [InlineData(StreamConfigStorage.File, StreamConfigRetention.Interest)]
+    public async Task ProvisioningUsesAnExistingStreamWithOtherStorageOrRetentionThatCapturesTheSubject(
+        StreamConfigStorage storage,
+        StreamConfigRetention retention)
+    {
+        AddBothStreams();
+        _client.Add(new StreamConfig(EventStream, [EventSubject]) { Storage = storage, Retention = retention });
+
+        await CreateProvisioner(options => options.ProvisionStreams = true)
+            .EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(_client.Updated);
+        var warning = Assert.Single(_logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Equal(NotMergedEventId, warning.EventId.Id);
+        Assert.Equal(EventStream, warning.Properties["StreamName"]);
+    }
+
+    /// <summary>
+    /// With provisioning on, a stream that another provider or silo created between the read and the create is merged
+    /// instead of stopping the start.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningMergesAStreamThatWasCreatedConcurrently()
+    {
+        _client.Add(CreateStreamConfig(DeadLetterStream, DeadLetterSubject));
+        _client.BeforeNextWrite = () => _client.Add(CreateStreamConfig(EventStream, "other.>"));
+
+        await CreateProvisioner(options => options.ProvisionStreams = true)
+            .EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(_client.Created);
+        Assert.Equal(["other.>", EventSubject], _client.Streams[EventStream].Subjects);
+    }
+
+    /// <summary>
+    /// With provisioning on, when another writer overwrites the merged stream and drops the subject, the stream is
+    /// merged again, and keeps the other writer's subjects.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningMergesAgainWhenAConcurrentUpdateDropsTheSubject()
+    {
+        AddBothStreams();
+        _client.Add(CreateStreamConfig(EventStream, "other.>"));
+        _client.AfterUpdate = () =>
+        {
+            _client.AfterUpdate = null;
+            _client.Add(new StreamConfig(EventStream, ["other.>", "billing.>"]));
+        };
+
+        await CreateProvisioner(options => options.ProvisionStreams = true)
+            .EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, _client.Updated.Count);
+        Assert.Equal(["other.>", "billing.>", EventSubject], _client.Streams[EventStream].Subjects);
+    }
+
+    /// <summary>
+    /// With provisioning on, a stream that keeps losing the subject to other writers stops the start after a bounded
+    /// number of merges, with a message that names the provider, the stream, and the subject.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningFailsWhenConcurrentUpdatesKeepDroppingTheSubject()
+    {
+        AddBothStreams();
+        _client.Add(CreateStreamConfig(EventStream, "other.>"));
+        _client.AfterUpdate = () => _client.Add(CreateStreamConfig(EventStream, "other.>"));
+
+        var exception = await Assert.ThrowsAsync<OrleansConfigurationException>(
+            () => CreateProvisioner(options => options.ProvisionStreams = true)
+                .EnsureStreamsAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(NatsStreamProvisioner.MaxWriteAttempts, _client.Updated.Count);
+        Assert.Equal(
+            $"NATS stream provider '{ProviderName}': stream '{EventStream}' still doesn't capture the subject "
+            + $"'{EventSubject}' after {NatsStreamProvisioner.MaxWriteAttempts} updates: something else keeps "
+            + "updating the stream.",
+            exception.Message);
+    }
+
+    /// <summary>
+    /// With provisioning on, a stream that can't be updated, for example because the connection lacks the permission,
+    /// is used as it is when it already captures the subject, and a warning says why it wasn't merged.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningUsesAStreamItCannotUpdateWhenItCapturesTheSubject()
+    {
+        AddBothStreams();
+        _client.Add(CreateStreamConfig(EventStream, EventSubject) with { DuplicateWindow = TimeSpan.FromMinutes(1) });
+        _client.WriteException = new InvalidOperationException("Permissions violation.");
+
+        await CreateProvisioner(options => options.ProvisionStreams = true)
+            .EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        var warning = Assert.Single(_logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Equal(NotMergedEventId, warning.EventId.Id);
+        Assert.Equal("Permissions violation.", warning.Properties["Reason"]);
     }
 
     /// <summary>

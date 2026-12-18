@@ -66,4 +66,18 @@ internal static partial class Log
         Level = LogLevel.Information,
         Message = "NATS stream provider '{ProviderName}': updated stream '{StreamName}', which captures '{Subject}'.")]
     public static partial void StreamUpdated(this ILogger logger, string providerName, string streamName, string subject);
+
+    /// <summary>
+    /// Logs an existing stream the provider couldn't merge, but uses as it is because it captures the subject.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="streamName">The JetStream stream name.</param>
+    /// <param name="subject">The subject the stream captures.</param>
+    /// <param name="reason">Why the stream couldn't be merged.</param>
+    [LoggerMessage(
+        EventId = 25,
+        Level = LogLevel.Warning,
+        Message = "NATS stream provider '{ProviderName}': couldn't merge stream '{StreamName}' ({Reason}). It captures '{Subject}', so it's used as it is.")]
+    public static partial void StreamNotMerged(this ILogger logger, string providerName, string streamName, string subject, string reason);
 }

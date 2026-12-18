@@ -273,7 +273,9 @@ public sealed class NatsStreamOptions
     /// When <see langword="true"/>, a missing stream is created with its subject, file storage, limits retention, and
     /// <see cref="DuplicateWindow"/>. An existing stream is merged: its other settings and subjects are kept, the
     /// subject is added if the stream doesn't capture it, and <see cref="DuplicateWindow"/> is set. A stream that
-    /// isn't on file storage or doesn't have limits retention fails startup, because NATS can't change those.
+    /// can't be merged, because it isn't on file storage or doesn't have limits retention (NATS can't change those), or
+    /// because the connection may not update it, is used as it is if it captures the subject, and fails startup
+    /// otherwise.
     /// </para>
     /// <para>
     /// Only silos verify or provision, before the stream provider initializes. A failure stops the silo with an

@@ -55,6 +55,19 @@ internal sealed class FakeNatsJetStreamStreamClient : INatsJetStreamStreamClient
     public Exception? WriteException { get; set; }
 
     /// <summary>
+    /// Gets or sets an action that runs once, at the start of the next create or update, as if another writer changed
+    /// the stream first.
+    /// </summary>
+    /// <value>The action, or <see langword="null"/> for none.</value>
+    public Action? BeforeNextWrite { get; set; }
+
+    /// <summary>
+    /// Gets or sets an action that runs after every successful update, as if another writer overwrote the stream.
+    /// </summary>
+    /// <value>The action, or <see langword="null"/> for none.</value>
+    public Action? AfterUpdate { get; set; }
+
+    /// <summary>
     /// Adds a stream, as if an operator had created it.
     /// </summary>
     /// <param name="config">The configuration of the stream.</param>
@@ -98,6 +111,7 @@ internal sealed class FakeNatsJetStreamStreamClient : INatsJetStreamStreamClient
 
         _updated.Add(config);
         _streams[config.Name!] = config;
+        AfterUpdate?.Invoke();
         return ValueTask.CompletedTask;
     }
 
@@ -108,6 +122,10 @@ internal sealed class FakeNatsJetStreamStreamClient : INatsJetStreamStreamClient
         {
             throw WriteException;
         }
+
+        var beforeWrite = BeforeNextWrite;
+        BeforeNextWrite = null;
+        beforeWrite?.Invoke();
     }
 
     private void Record(CancellationToken cancellationToken)
