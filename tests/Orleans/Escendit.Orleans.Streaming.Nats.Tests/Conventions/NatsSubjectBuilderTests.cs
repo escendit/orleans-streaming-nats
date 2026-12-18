@@ -190,6 +190,24 @@ public class NatsSubjectBuilderTests
     }
 
     /// <summary>
+    /// An invalid CloudEvent <c>type</c> is rejected by the CloudEvent overload.
+    /// </summary>
+    /// <param name="type">The invalid type.</param>
+    [Theory]
+    [InlineData("sales.order.placed.v1")]
+    [InlineData("com.escendit.sales.order.placed")]
+    [InlineData("com.escendit.sales.order.placed.v1.extra")]
+    [InlineData("com.escendit.sales.order.>.v1")]
+    public void RejectsInvalidCloudEventType(string type)
+    {
+        var builder = new NatsSubjectBuilder();
+        var cloudEvent = CreateExampleEvent();
+        cloudEvent.Type = type;
+
+        Assert.Equal("type", Assert.Throws<ArgumentException>(() => builder.Build(cloudEvent)).ParamName);
+    }
+
+    /// <summary>
     /// A type without the type prefix, without <c>.v&lt;N&gt;</c>, or with the wrong number of tokens is rejected.
     /// </summary>
     /// <param name="type">The type.</param>
