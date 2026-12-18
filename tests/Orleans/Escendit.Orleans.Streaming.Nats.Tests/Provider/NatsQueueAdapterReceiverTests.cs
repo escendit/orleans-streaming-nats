@@ -11,9 +11,13 @@ using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using Escendit.Orleans.Streaming.Nats.Provider;
+using global::Orleans.Providers.Streams.Common;
 using global::Orleans.Runtime;
+using global::Orleans.Serialization;
 using global::Orleans.Streams;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NATS.Client.Core;
 using NATS.Client.JetStream.Models;
 using Xunit;
@@ -555,6 +559,73 @@ public class NatsQueueAdapterReceiverTests
         Assert.True(fetchStarted, "The fetch didn't start.");
         Assert.False(completedBeforeShutdown, "The fetch didn't wait.");
         Assert.Empty(containers);
+    }
+
+    /// <summary>
+    /// A redelivery goes through Orleans' <see cref="SimpleQueueCache"/> after the newer message it was overtaken by,
+    /// and when the cache purges the containers, only the latest delivery of each message is acked.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task RedeliveryIsReadInOrderFromSimpleQueueCacheAndLatestDeliveryIsAckedOnPurge()
+    {
+        using var receiver = await CreateInitializedReceiverAsync();
+        var firstDelivery = new FakeNatsMessageAcknowledger();
+        var second = new FakeNatsMessageAcknowledger();
+        var redelivery = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(BinaryMessage(1, acknowledger: firstDelivery), BinaryMessage(2, acknowledger: second));
+        Consumer.Enqueue(BinaryMessage(1, numDelivered: 2, acknowledger: redelivery));
+        IQueueCache cache = new SimpleQueueCache(100, NullLogger.Instance);
+        var fetched = await FetchAsync(receiver);
+        cache.AddToCache(fetched);
+        cache.AddToCache(await FetchAsync(receiver));
+
+        var cursorResult = cache.TryGetCacheCursor(PlacedStream, fetched[0].SequenceToken);
+        var read = new List<ulong>();
+        using (var cursor = Assert.IsAssignableFrom<IQueueCacheCursor>(cursorResult.Cursor))
+        {
+            while (cursor.MoveNextWithResult().Kind == QueueCacheCursorMoveResultKind.Success)
+            {
+                var container = Assert.IsType<NatsBatchContainer>(cursor.GetCurrent(out _));
+                read.Add(container.SequenceToken.StreamSequence);
+            }
+        }
+
+        var purged = new List<IBatchContainer>();
+        while (cache.TryPurgeFromCache(out var items))
+        {
+            purged.AddRange(items);
+        }
+
+        await receiver.MessagesDeliveredAsync(purged, TestContext.Current.CancellationToken);
+
+        Assert.Equal([1UL, 2UL, 1UL], read);
+        Assert.Equal(0, firstDelivery.Acks);
+        Assert.Equal(1, second.Acks);
+        Assert.Equal(1, redelivery.Acks);
+    }
+
+    /// <summary>
+    /// A container copied by the Orleans serializer is acked when it is reported as delivered, because the receiver
+    /// acks by the token, not by the container instance.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task SerializedCopyOfContainerIsAckedWhenDelivered()
+    {
+        using var services = new ServiceCollection().AddSerializer().BuildServiceProvider();
+        var serializer = services.GetRequiredService<Serializer>();
+        using var receiver = await CreateInitializedReceiverAsync();
+        var acknowledger = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(BinaryMessage(7, acknowledger: acknowledger));
+        var original = Assert.Single(await FetchAsync(receiver));
+        var copy = Assert.IsType<NatsBatchContainer>(
+            serializer.Deserialize<IBatchContainer>(serializer.SerializeToArray(original)));
+
+        await receiver.MessagesDeliveredAsync([copy], TestContext.Current.CancellationToken);
+
+        Assert.NotSame(original, copy);
+        Assert.Equal(1, acknowledger.Acks);
     }
 
     private static NatsStreamOptions NoBackOff(TimeSpan ackWait) => new() { BackOff = [], AckWait = ackWait };
