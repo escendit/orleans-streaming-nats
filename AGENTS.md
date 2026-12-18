@@ -372,8 +372,8 @@ The repository is public, so the `main` ruleset can require status checks, signa
 | Pull request required for `main`; no force-push or deletion (`main` ruleset) | Enforced | — |
 | Signed commits on `main` (`main` ruleset, see [Git & PR workflow](#git--pr-workflow)) | Enforced | — |
 | CodeQL results (`main` ruleset code scanning rule: security alerts high or higher, and errors and warnings) | Enforced | — |
+| `PR title`, `Commit messages`, `Checker tests` (`conventional-commits.yml`, see [Commit messages](#commit-messages)) | Enforced | — |
 | `Analyze (C#)` (`codeql.yml`) | Runs | It's added to the ruleset's required status checks |
-| `PR title`, `Commit messages`, `Checker tests` (`conventional-commits.yml`, see [Commit messages](#commit-messages)) | Runs | They're added to the ruleset's required status checks |
 | `Build, test, pack`, `Secret scan` (`ci.yml`) | Runs | They're added to the ruleset's required status checks |
 | `Submit dependency snapshot`, `Review dependencies` (`dependency-review.yml`) | Runs | `Review dependencies` is added to the ruleset's required status checks |
 | `Vendored agent skills` (`agent-skills.yml`, #39) | Planned | #39 adds the workflow, and it's added to the ruleset's required status checks |
@@ -511,8 +511,8 @@ below).
   Squash `fixup!`, `squash!` and `amend!` commits (`git rebase -i --autosquash`) before merging; CI rejects them.
 
 **Enforcement.** `.github/workflows/conventional-commits.yml` runs `scripts/check-commit-message.sh` on every pull
-request, in the `PR title`, `Commit messages` and `Checker tests` jobs. Whether they block a merge is listed in
-[Gate status](#gate-status); treat a red result as blocking either way. To check by hand:
+request, in the `PR title`, `Commit messages` and `Checker tests` jobs. All three are required checks on `main` (see
+[Gate status](#gate-status)). To check by hand:
 
 ```sh
 scripts/check-commit-message.sh --title "feat(streaming): add queue adapter"   # a PR title
