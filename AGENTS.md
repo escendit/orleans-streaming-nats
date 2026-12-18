@@ -18,6 +18,8 @@ source files and dependencies must be compatible with it.
 | `src/Orleans/Escendit.Orleans.Streaming.Nats` | The library (NuGet package). |
 | `tests/Orleans/Escendit.Orleans.Streaming.Nats.Tests` | Unit tests (xUnit v3, Microsoft.Testing.Platform). |
 | `tests/Orleans/Escendit.Orleans.Streaming.Nats.IntegrationTests` | Integration tests (xUnit v3, Orleans TestingHost). |
+| `.agents/` | Vendored agent skills, agents, and plugins, and our overlays (see [Vendored agent skills](#vendored-agent-skills)). |
+| `.claude/agents/` | Claude Code subagents: hand-written ones, and copies generated from vendored plugins. |
 
 ## Working principles
 
@@ -75,6 +77,27 @@ dotnet test --project tests/Orleans/<Project>.Tests --no-restore \
 ```
 
 The commit message checker (see [Commit messages](#commit-messages)) needs only `bash`; its commands are listed there.
+
+Vendored agent skills (see [Vendored agent skills](#vendored-agent-skills)). These need `bash`, `curl`, `tar`, `jq`,
+and `git`, plus network access to GitHub:
+
+```sh
+scripts/sync-agent-skills.sh                 # re-vendor every skill, agent, and plugin in .agents/vendor.lock.json
+scripts/sync-agent-skills.sh --check         # CI gate: fail if vendored files or generated copies drifted
+scripts/tests/sync-agent-skills.test.sh      # tests for the sync script
+scripts/check-skill-overlays.sh              # CI gate: fail if an overlay no longer binds its skill
+scripts/tests/check-skill-overlays.test.sh   # tests for the overlay checker (no network)
+```
+
+The `find-untested-sources` Roslyn engine is a vendored file-based app. Its test needs the SDK pinned in
+`global.json`, `jq`, `git`, and network access to nuget.org:
+
+```sh
+scripts/tests/find-untested-sources.test.sh   # the engine restores, runs, and pairs a fixture
+dotnet restore .agents/skills/find-untested-sources/scripts/Find-UntestedSources.cs \
+  --force-evaluate                            # regenerate its lock file in .agents/locks/
+dotnet run --no-cache .agents/skills/find-untested-sources/scripts/Find-UntestedSources.cs -- .   # pair sources and tests
+```
 
 ## Build configuration
 
@@ -178,6 +201,12 @@ These rules apply to every agent that writes, repairs, or audits tests, includin
 - **Conventions** follow [Test conventions](#test-conventions-net).
 - **Commands** come from [Commands](#commands), and are never inferred from READMEs, project files, or scripts. If a
   command you need isn't listed there, report it as a blocker instead of guessing.
+- **Research** is read-only and writes only to `<TESTAGENT_DIR>`. Pair sources and tests with the
+  `find-untested-sources` Roslyn engine only (see [Commands](#commands)), and don't install its tree-sitter engine.
+  Use its suggested test path only when it matches `tests/<Namespace>/<Project>.Tests/`. If the engine can't restore
+  or run, report it and pair by hand within the scope. Search the targets for `Guid.NewGuid`, `System.Random`,
+  `Task.Delay`, `Thread.Sleep`, and `DateTime`/`DateTimeOffset` `.Now`/`.UtcNow`, and list every hit as a
+  `testability-migration` follow-up instead of fixing it.
 - **Plans:** every planned test names its project, its kind (unit or integration), its class, and its method name.
   If a plan has more than one phase or creates a new test project, show the summary and wait for approval before
   implementing. Each phase is one `test(<scope>): …` commit.
@@ -212,6 +241,29 @@ These rules apply to every agent that writes, repairs, or audits tests, includin
 - Don't change test expectations without explaining why in the PR description.
 - Report the test commands you ran and their results in the PR description.
 
+## General C# development
+
+Use this section for C# work that no specialist section below owns: options and their validation, silo and client
+builder extensions, dependency injection, NATS client wiring, subject and partitioning helpers, and public API shape.
+
+- **Claude Code:** delegate to the `csharp-developer` subagent (`.claude/agents/csharp-developer.md`).
+- **Other agents (Codex, Copilot, Cursor, …):** follow [Conventions](#conventions) and the
+  [Test-first workflow](#test-first-workflow), and switch to the specialist section as soon as a change enters its
+  area.
+- **Split by concern, not by file.** `csharp-developer` may implement provider code inside an existing design, and
+  applies the [Orleans development](#orleans-development) rules and the overrides in
+  `.claude/agents/orleans-specialist.md` when it does. Orleans design goes to `orleans-specialist`: the adapter,
+  receiver, and cache shape, queue mapping and partitioning, delivery semantics, the subject layout, and
+  serialization versioning.
+- **Hand-offs:** slow builds go to `build-perf`, slow code to `dotnet-performance`, test work at scale to
+  `test-engineer`, and review to `dotnet-reviewer`. Claude Code subagents can't call each other, so a hand-off means:
+  stop, and say which agent continues and why.
+- **Precedence:** when guidance conflicts, the first source in this list wins:
+  1. this file (a nested `AGENTS.md` overrides it for files under its directory);
+  2. for Orleans code, the repository overrides in `.claude/agents/orleans-specialist.md`;
+  3. the repository overrides in `.claude/agents/csharp-developer.md`;
+  4. the vendored `orleans` skill and its references.
+
 ## Orleans development
 
 Use this section when a change touches Orleans: the stream provider, queue adapters and receivers, grain interfaces,
@@ -222,7 +274,8 @@ Use this section when a change touches Orleans: the stream provider, queue adapt
 - **Other agents (Codex, Copilot, Cursor, …):** read `.agents/skills/orleans/SKILL.md`, then only the reference file
   under `.agents/skills/orleans/references/` that you need. Apply the overrides in
   `.claude/agents/orleans-specialist.md` as well.
-- Until the agents and skills are vendored (#39), these files don't exist yet. Follow this file directly.
+- **Provider code is C#.** `csharp-developer` may implement it inside an existing design under these rules, and
+  hands Orleans design to `orleans-specialist` (see [General C# development](#general-c-development)).
 - **Precedence:** when guidance conflicts, the first source in this list wins:
   1. this file (a nested `AGENTS.md` overrides it for files under its directory);
   2. the repository overrides in `.claude/agents/orleans-specialist.md`;
@@ -246,17 +299,22 @@ Rules for this provider:
 
 Use this section when you're asked to write, generate, repair, run, or audit tests, to backfill coverage, or to make
 code testable. The work runs on the vendored first-party
-[`dotnet-test`](https://github.com/dotnet/skills/tree/main/plugins/dotnet-test) plugin. Its entry point is
-`test-engineer`, which hands broad work to its `code-testing-*` workers, `test-quality-auditor`, and
-`testability-migration`.
+[`dotnet-test`](https://github.com/dotnet/skills/tree/main/plugins/dotnet-test) plugin in `.agents/plugins/dotnet-test/`.
+Its entry point is `test-engineer`, which hands broad work to its `code-testing-*` workers, `test-quality-auditor`,
+and `testability-migration`.
 
 - **Claude Code:** delegate to the `test-engineer` subagent (`.claude/agents/test-engineer.md`).
+  - A subagent can't start further subagents, so as a subagent `test-engineer` runs its workers' steps inline. That's
+    upstream's documented fallback.
+  - For the full delegated pipeline on a large task, start a session with `claude --agent test-engineer`.
 - **Other agents:** read `.agents/plugins/dotnet-test/agents/test-engineer.agent.md`, and load the skills it names
   from `.agents/skills/<skill>/SKILL.md`.
-- **Repository overlays** in `.agents/skill-overlays/dotnet-test/` are ours. They bind the vendored skills to the
-  commands and layout in this file.
-- Until the agents and skills are vendored (#39), these files don't exist yet. Follow
-  [Writing and fixing tests with agents](#writing-and-fixing-tests-with-agents) directly.
+- **Repository overlays:** the `run-tests` and `scaffold-dotnet-test-project` skills read
+  `.agents/skill-overlays/dotnet-test/<skill>.md`. These files are ours. They bind the skills to the commands and
+  layout in this file, so change a rule here first and then update the overlay.
+- **Rules:** [Writing and fixing tests with agents](#writing-and-fixing-tests-with-agents) applies to every run.
+- **Out of scope:** framework migrations (upstream's separate `test-migration` plugin isn't vendored), and MSTest.
+  `writing-mstest-tests` comes with the plugin but doesn't apply, because this repository uses xUnit v3.
 - **Routing:** tests on `Microsoft.Orleans.TestingHost` go to `orleans-specialist`, review-only requests go to
   `dotnet-reviewer`, and an in-depth test-quality audit goes to `test-quality-auditor`.
 - **Precedence:** when guidance conflicts, the first source in this list wins:
@@ -271,26 +329,45 @@ missing tests.
 
 - **Claude Code:** delegate to the `dotnet-reviewer` subagent (`.claude/agents/dotnet-reviewer.md`). It's read-only,
   and it works alongside the built-in `/code-review` and `/security-review` commands.
-- **Other agents:** read `.agents/skills/code-review/SKILL.md`, then apply the checklist in
+- **Other agents:** read `.agents/skills/code-review/SKILL.md`, then apply the checklist and the overrides in
   `.claude/agents/dotnet-reviewer.md`.
-- Until the agents and skills are vendored (#39), review against this file directly: tests first, secrets, pinning
-  and licences, workflow permissions, and no lowered gates.
 - **Domain review:** Orleans changes go to `orleans-specialist` (see [Orleans development](#orleans-development)).
 - **Performance claims:** a `perf(<scope>)` PR needs measured before and after numbers (see
-  [Performance work](#performance-work)). Measurements go to `dotnet-performance`.
+  [Performance work](#performance-work)). Measurements go to `dotnet-performance`, and build-time claims to
+  `build-perf`.
 - **Precedence:** when guidance conflicts, the first source in this list wins:
   1. this file;
   2. the repository overrides in `.claude/agents/orleans-specialist.md`;
-  3. the review checklist in `.claude/agents/dotnet-reviewer.md`;
-  4. the vendored review skills and their references.
+  3. the review checklist and the overrides in `.claude/agents/dotnet-reviewer.md`;
+  4. the vendored `code-review`, `code-analysis`, `analyzer-config`, `quality-ci`, `coverlet`, `reportgenerator`,
+     and `grade-tests` skills and their references.
+- **Single source of truth:** the rules stay in this file. The review checklist summarises them and links here, so
+  change a rule here first and then update the checklist.
 
 ## Performance work
 
 Use this section when there's a measured or reported slowdown, a hot path named in a PR or issue (such as `Fnv1a32`
 partitioning or `NatsSubjectBuilder`), or an explicit request to benchmark or trace. Not as a routine scan on every PR.
 
-- **Claude Code:** delegate to the `dotnet-performance` subagent (`.claude/agents/dotnet-performance.md`), once it's
-  vendored (#39).
+The work runs on the `analyzing-dotnet-performance` and `microbenchmarking` skills and the
+`optimizing-dotnet-performance` agent, vendored from Microsoft's
+[`dotnet-diag`](https://github.com/dotnet/skills/tree/main/plugins/dotnet-diag) plugin.
+
+- **Claude Code:** delegate to the `dotnet-performance` subagent (`.claude/agents/dotnet-performance.md`). It's
+  adapted from the upstream agent and adds the repository overrides.
+- **Other agents (Codex, Copilot, Cursor, …):** read
+  `.agents/agents/optimizing-dotnet-performance/optimizing-dotnet-performance.agent.md`, load the skills it names
+  from `.agents/skills/<skill>/SKILL.md` (`dotnet-trace-collect` and `dump-collect` aren't vendored, so treat them
+  as unavailable), and apply the overrides in `.claude/agents/dotnet-performance.md` and the rules below.
+- **Routing:** adapter, receiver, cache, and queue-mapping design goes to `orleans-specialist`, and slow builds go to
+  `build-perf` (see [Slow builds](#slow-builds)).
+- **Precedence:** when guidance conflicts, the first source in this list wins:
+  1. this file;
+  2. the repository overrides in `.claude/agents/dotnet-performance.md`;
+  3. the vendored `optimizing-dotnet-performance` agent and the two skills and their references.
+
+Rules for performance changes:
+
 - **Measure, don't estimate.** A `perf(<scope>)` change needs measured before and after numbers, from BenchmarkDotNet
   or a trace, in the PR description. Both sides are measured the same way, and the setup (runtime, job, hardware) is
   stated. No numbers, no merge.
@@ -305,6 +382,41 @@ partitioning or `NatsSubjectBuilder`), or an explicit request to benchmark or tr
   committed, and are deleted after the analysis.
 - **Benchmark projects** live in `benchmarks/Orleans/<Project>.Benchmarks`, not under `tests/`, and aren't test
   projects (no `Tests` suffix). CI builds them but never runs them.
+- **Read-only by default:** the agent edits code only after the user confirms the change.
+
+### Slow builds
+
+Use this section when a restore or build works but is slow: a slow clean build, an incremental build that rebuilds
+when nothing changed, a CI job whose build step got slower, or an explicit request to profile the build. A build that
+fails isn't a performance problem; fix it directly. The work runs on the `build-perf` agent and nine skills vendored
+from Microsoft's [`dotnet-msbuild`](https://github.com/dotnet/skills/tree/main/plugins/dotnet-msbuild) plugin:
+`build-perf-baseline`, `build-perf-diagnostics`, `incremental-build`, `build-parallelism`, `eval-performance`,
+`check-bin-obj-clash`, `copy-to-output-directory`, `eliminate-redundant-restores`, and `resolve-project-references`.
+
+- **Claude Code:** delegate to the `build-perf` subagent (`.claude/agents/build-perf.md`). It's adapted from the
+  upstream agent and adds the repository overrides.
+- **Other agents (Codex, Copilot, Cursor, …):** read `.agents/agents/build-perf/build-perf.agent.md`, load the skills
+  it names from `.agents/skills/<skill>/SKILL.md`, and apply the overrides in `.claude/agents/build-perf.md` and the
+  rules below.
+- **Precedence:** when guidance conflicts, the first source in this list wins:
+  1. this file;
+  2. the repository overrides in `.claude/agents/build-perf.md`;
+  3. the vendored `build-perf` agent and the nine skills and their references.
+- **Not vendored:** `binlog-generation`, `troubleshoot-binlog-mcp`, and `find-repeated-work-within-one-build`. The
+  vendored skills mention them. Treat them as unavailable.
+- **No binlog MCP server.** The upstream plugin starts `Microsoft.AITools.BinlogMcp` without a version, with
+  `--prerelease`. Analysis replays the binlog to a text log instead.
+- **Binlogs** record environment variables and every property value, so they can contain secrets. So can the text
+  logs replayed from them. Write them only to a scratch directory outside the repository (`mktemp -d`), never commit,
+  upload, or attach them, and delete them after the analysis. `*.binlog` is in `.gitignore`.
+- **Never trade a guarantee for speed:** no `RunAnalyzers=false` (except as a one-off comparison sample on the
+  command line), no lower `TreatWarningsAsErrors` or analyzer severity, no `NoWarn`, no weaker `NuGetAudit`, no
+  `GenerateDocumentationFile=false`, no dropped `--locked-mode` or lock files, no `Deterministic` or
+  `ContinuousIntegrationBuild` turned off in CI, no skipped tests, and no removed Orleans code generation.
+- **Evidence:** a speed-up is a `build(<scope>)` change (`ci(<scope>)` for a workflow-only change). Its PR description
+  has before and after numbers for a clean and an incremental (no-change) build, measured the same way. No numbers,
+  no merge.
+- **Read-only by default:** the agent edits files only after the user confirms the change.
 
 ## CI
 
@@ -343,6 +455,18 @@ three jobs:
 The workflow has no `paths` filter, because a required check that a path filter skips stays pending forever. PRs
 opened by `renovate[bot]` are exempt from the 72-character limit only (`RENOVATE_LOGIN` in the workflow).
 
+`.github/workflows/agent-skills.yml` runs on pull requests, in the merge queue, and on pushes to `main`. It has two
+jobs:
+
+- **Detect changes** (the only job with `pull-requests: read`): on a pull request, checks whether the PR touches
+  `.agents/`, `.claude/agents/`, `.claude/skills`, the sync and overlay scripts or their tests, the workflow, or a
+  root build file that the vendored `find-untested-sources` engine picks up (`Directory.*.props`/`.targets`,
+  `nuget.config`, `global.json`, `.editorconfig`, `.globalconfig`). Other events always run the checks.
+- **Vendored agent skills**: when something relevant changed, runs the sync script's tests,
+  `scripts/sync-agent-skills.sh --check`, the overlay checker's tests, `scripts/check-skill-overlays.sh`, and
+  `scripts/tests/find-untested-sources.test.sh`. Otherwise it reports success without checking. Like the conventional
+  commit checks, it has no `paths` filter.
+
 Which of these checks block a merge is listed in [Gate status](#gate-status).
 
 Workflow rules:
@@ -376,7 +500,7 @@ The repository is public, so the `main` ruleset can require status checks, signa
 | `Analyze (C#)` (`codeql.yml`) | Runs | It's added to the ruleset's required status checks |
 | `Build, test, pack`, `Secret scan` (`ci.yml`) | Runs | They're added to the ruleset's required status checks |
 | `Submit dependency snapshot`, `Review dependencies` (`dependency-review.yml`) | Runs | `Review dependencies` is added to the ruleset's required status checks |
-| `Vendored agent skills` (`agent-skills.yml`, #39) | Planned | #39 adds the workflow, and it's added to the ruleset's required status checks |
+| `Vendored agent skills` (`agent-skills.yml`, see [Vendored agent skills](#vendored-agent-skills)) | Runs | It's added to the ruleset's required status checks |
 | Betterleaks and the commit message checker as local hooks (`.pre-commit-config.yaml`) | Runs | Never: local hooks are opt-in. The CI jobs above are the gate |
 
 - Organization admins can bypass the ruleset. Don't ask for a bypass to get a change through.
@@ -413,6 +537,60 @@ betterleaks git . --config .gitleaks.toml --redact        # full history, like C
 - If a real secret is committed, rotate it **first**, then tell the maintainers (see [`SECURITY.md`](SECURITY.md)).
   Removing it from history is not enough, and needs a force-push, so it needs explicit approval.
 - Keep the Betterleaks version in `.pre-commit-config.yaml` (`rev`) the same as in `ci.yml` (`BETTERLEAKS_VERSION`).
+
+### Vendored agent skills
+
+Agent skills, agents, and plugins from other repositories are vendored into `.agents/` as plain files.
+`.claude/skills` is a symlink to `../.agents/skills`. The source of truth is `.agents/vendor.lock.json`, which records
+each entry's repository, tag or branch, commit SHA, path, and license. The set follows `escendit/platform`, trimmed
+to what a library needs.
+
+- **Skills** (the default kind) are vendored to `.agents/skills/<name>/`, with a generated `UPSTREAM.md`.
+- **Plugins.** An entry with `"kind": "plugin"` vendors a whole plugin directory to `.agents/plugins/<name>/`. The
+  sync script also writes unchanged copies of the plugin's agents and skills where agents look for them, and lists
+  them in the plugin's `UPSTREAM.md`:
+  - `agents/<agent>.agent.md` → `.claude/agents/<agent>.md`;
+  - `skills/<skill>/` → `.agents/skills/<skill>/`, plus a generated `UPSTREAM.md`.
+
+  The sync script never overwrites an agent or skill that no plugin generated, such as the hand-written agents in
+  `.claude/agents/`.
+- **Agents.** An entry with `"kind": "agent"` vendors one upstream agent file to `.agents/agents/<name>/`. It writes no
+  copy to `.claude/agents/`: the agent there is ours (`dotnet-performance`, `build-perf`), adapted from the vendored
+  file with the repository overrides, and the vendored file shows the upstream prompt diff on every pin bump.
+- **Hand-written agents** in `.claude/agents/` (`orleans-specialist`, `dotnet-reviewer`, `csharp-developer`,
+  `dotnet-performance`, `build-perf`) are ours and can be edited. Each one names its upstream source and licence.
+- **Pins.** An entry pins its commit SHA to a release tag (`"tag"`, which must point at the SHA) or, when upstream has
+  no usable tags, to a branch (`"ref"`, which must contain the SHA in its history). `dotnet/skills` has no usable
+  release tags, so its entries track `main`.
+- **Licences.** The sync script only accepts MIT entries, and checks the upstream `LICENSE` on every sync. MIT is
+  compatible with Apache-2.0. Adding another licence needs a change to the script and a review.
+- Never edit files under a vendored skill, agent, or plugin directory, or a generated copy. Put repository-specific
+  guidance in a hand-written agent, in a repository overlay, or in this file instead.
+- **Repository overlays** in `.agents/skill-overlays/<plugin>/<skill>.md` are ours and can be edited. A skill ignores
+  an overlay whose `core`, `binding-revision`, or `mode` doesn't match, so `scripts/check-skill-overlays.sh` fails CI
+  when they drift. Re-review the overlay when an update bumps a skill's `binding-revision`.
+- **To update,** bump `tag` and `sha` (only `sha` for a `ref` entry) in `.agents/vendor.lock.json`, run
+  `scripts/sync-agent-skills.sh`, and commit the result (signed). For an `agent` entry, carry the upstream changes
+  over into the hand-written agent. There are no automated lock bumps yet.
+- Keep `repository`, `tag` (or `ref`), and `sha` adjacent and in that order in each lock entry, so automated bumps can
+  match them later.
+- `scripts/sync-agent-skills.sh --check` is the CI gate (see [CI](#ci)). An update PR stays red until someone runs
+  the sync script and commits the files.
+- **Vendored file-based apps**, such as the Roslyn engine of `find-untested-sources`
+  (`dotnet run <script>.cs`), build under `.agents/Directory.Build.props`, `.agents/Directory.Build.targets`, and
+  `.agents/Directory.Packages.props`, not the root baseline. Each one shadows its root counterpart, because MSBuild
+  looks up each file separately. That's on purpose: vendored code can't be edited to follow our analyzers and code
+  style, and Central Package Management rejects a `#:package` version (NU1008).
+  - The scoped files keep the supply-chain gates: NuGet audit with moderate-or-higher advisories as errors, and a lock
+    file per script in `.agents/locks/`, restored in locked mode in CI. Don't add `NoWarn`, a lower audit level, or a
+    looser source mapping there.
+  - Package source mapping can't be scoped, because `nuget.config` files merge. The root `nuget.config` maps every
+    package to nuget.org, which covers the scripts' packages.
+  - An update that changes a script's `#:package` version stays red until someone regenerates its lock file (see
+    [Commands](#commands)) and commits it.
+  - `scripts/tests/find-untested-sources.test.sh` runs the engine as-is and under a simulated strict baseline, with
+    an empty package cache.
+- Reviewers read the prompt diff in every update PR. Vendored skills are pinned, justified, and never auto-merged.
 
 ### Rules for agents
 
