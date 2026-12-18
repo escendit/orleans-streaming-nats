@@ -74,7 +74,7 @@ internal static class SubjectToken
     /// </summary>
     /// <param name="token">The token.</param>
     /// <returns>The reason, or <see langword="null"/> if the token is valid.</returns>
-    private static string? GetViolation(ReadOnlySpan<char> token)
+    internal static string? GetViolation(ReadOnlySpan<char> token)
     {
         if (token.IsEmpty)
         {
