@@ -241,7 +241,8 @@ public sealed class NatsStreamOptions
     /// </summary>
     /// <value>
     /// Defaults to <see langword="false"/>: the streams must already exist, which suits deployments where the
-    /// streams are managed outside the application.
+    /// streams are managed outside the application. The provider then only verifies at startup that both streams
+    /// exist and capture the expected subjects, and fails startup otherwise.
     /// </value>
     public bool ProvisionStreams { get; set; }
 
