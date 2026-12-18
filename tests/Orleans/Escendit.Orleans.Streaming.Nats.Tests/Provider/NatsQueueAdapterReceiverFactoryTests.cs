@@ -57,6 +57,38 @@ public sealed class NatsQueueAdapterReceiverFactoryTests : IDisposable
         Assert.Throws<ArgumentException>(() => factory.Create(QueueId.GetQueueId("other", 6, 0)));
     }
 
+    /// <summary>
+    /// A created receiver is found by its queue, so the delivery failure handler of the queue can reach it.
+    /// </summary>
+    [Fact]
+    public void CreatedReceiverIsFoundByItsQueue()
+    {
+        var factory = CreateFactory();
+        var queue = _queueMapper.GetAllQueues().ElementAt(6);
+
+        using var receiver = factory.Create(queue);
+
+        Assert.True(factory.TryGetReceiver(queue, out var found));
+        Assert.Same(receiver, found);
+        Assert.False(factory.TryGetReceiver(_queueMapper.GetAllQueues().ElementAt(7), out _));
+    }
+
+    /// <summary>
+    /// A receiver created again for a queue replaces the earlier one: the queue's pulling agent was restarted.
+    /// </summary>
+    [Fact]
+    public void NewerReceiverReplacesOlderOne()
+    {
+        var factory = CreateFactory();
+        var queue = _queueMapper.GetAllQueues().ElementAt(6);
+
+        using var older = factory.Create(queue);
+        using var newer = factory.Create(queue);
+
+        Assert.True(factory.TryGetReceiver(queue, out var found));
+        Assert.Same(newer, found);
+    }
+
     private NatsQueueAdapterReceiverFactory CreateFactory(NatsStreamOptions? options = null) =>
         new(
             new NatsStreamProviderContext(

@@ -24,7 +24,9 @@ using NATS.Client.JetStream;
 /// <remarks>
 /// <para>
 /// The factory builds one <see cref="NatsPartitionQueueMapper"/> (one queue per partition, named after the provider)
-/// and shares it between <see cref="GetStreamQueueMapper"/> and the receivers, so both see the same queues.
+/// and shares it between <see cref="GetStreamQueueMapper"/> and the receivers, so both see the same queues. It also
+/// builds one <see cref="NatsQueueAdapterReceiverFactory"/>, shared by the adapter, which creates the receivers, and
+/// the delivery failure handlers, which find the receiver of their queue there.
 /// </para>
 /// <para>
 /// <see cref="Create(IServiceProvider, object?)"/> is the entry point the hosting extensions register. It resolves
@@ -33,14 +35,11 @@ using NATS.Client.JetStream;
 /// </remarks>
 internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
 {
-    private static readonly Task<IStreamFailureHandler> NoOpFailureHandler =
-        Task.FromResult<IStreamFailureHandler>(new NoOpStreamDeliveryFailureHandler(faultOnError: false));
-
     private readonly INatsJetStreamPublisher _publisher;
-    private readonly INatsJetStreamConsumerClient _consumerClient;
     private readonly IQueueAdapterCache _cache;
     private readonly CancellationToken _lifetimeToken;
     private readonly NatsPartitionQueueMapper _queueMapper;
+    private readonly NatsQueueAdapterReceiverFactory _receiverFactory;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="NatsQueueAdapterFactory"/> class.
@@ -65,10 +64,10 @@ internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
 
         Context = context;
         _publisher = publisher;
-        _consumerClient = consumerClient;
         _cache = cache;
         _lifetimeToken = lifetimeToken;
         _queueMapper = new(context.Name, context.Options.PartitionCount);
+        _receiverFactory = new(context, _queueMapper, consumerClient, publisher);
     }
 
     /// <summary>
@@ -146,7 +145,7 @@ internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
             new NatsQueueAdapter(
                 Context,
                 _publisher,
-                new NatsQueueAdapterReceiverFactory(Context, _queueMapper, _consumerClient, _publisher),
+                _receiverFactory,
                 _lifetimeToken));
 
     /// <inheritdoc />
@@ -157,10 +156,12 @@ internal sealed class NatsQueueAdapterFactory : IQueueAdapterFactory
 
     /// <inheritdoc />
     /// <remarks>
-    /// A <see cref="NoOpStreamDeliveryFailureHandler"/> that doesn't fault the subscription, until the provider has a
-    /// dead-letter stream.
+    /// A <see cref="NatsStreamFailureHandler"/> that hands a failed delivery to the receiver of the queue, and doesn't
+    /// fault the subscription. The failed message is delivered again by JetStream, or moved to the dead-letter stream
+    /// after the last delivery.
     /// </remarks>
-    public Task<IStreamFailureHandler> GetDeliveryFailureHandler(QueueId queueId) => NoOpFailureHandler;
+    public Task<IStreamFailureHandler> GetDeliveryFailureHandler(QueueId queueId) =>
+        Task.FromResult<IStreamFailureHandler>(new NatsStreamFailureHandler(queueId, _receiverFactory));
 
     /// <summary>
     /// Resolves the NATS connection of a provider: the one keyed by the provider name, or else the unkeyed one.

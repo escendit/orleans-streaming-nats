@@ -86,6 +86,24 @@ internal sealed partial class NatsQueueAdapterReceiver
         ulong streamSequence);
 
     /// <summary>
+    /// Logs a delivery Orleans gave up on before the last delivery: it's left unacked, so JetStream delivers it again
+    /// after its back-off.
+    /// </summary>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="consumerName">The consumer name.</param>
+    /// <param name="streamSequence">The stream sequence of the message.</param>
+    /// <param name="numDelivered">How many times the message was delivered.</param>
+    [LoggerMessage(
+        EventId = 15,
+        Level = LogLevel.Warning,
+        Message = "NATS stream provider '{ProviderName}' consumer '{ConsumerName}' couldn't deliver message {StreamSequence} at delivery {NumDelivered}; it's left unacked and will be delivered again.")]
+    private partial void LogDeliveryFailed(
+        string providerName,
+        string consumerName,
+        ulong streamSequence,
+        ulong numDelivered);
+
+    /// <summary>
     /// Logs a message moved to the dead-letter stream.
     /// </summary>
     /// <param name="providerName">The provider name.</param>
