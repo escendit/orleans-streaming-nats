@@ -42,7 +42,7 @@ public class SubjectTokenTests
     [InlineData("a\tb")]
     [InlineData("a\nb")]
     [InlineData("a\rb")]
-    [InlineData("a b")]
+    [InlineData("a\u00A0b")]
     [InlineData("*")]
     [InlineData("a*")]
     [InlineData(">")]
