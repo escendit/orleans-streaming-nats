@@ -107,5 +107,9 @@ internal sealed class NatsJetStreamConsumerClient : INatsJetStreamConsumerClient
         /// <inheritdoc />
         public ValueTask InProgressAsync(CancellationToken cancellationToken) =>
             _message.AckProgressAsync(cancellationToken: cancellationToken);
+
+        /// <inheritdoc />
+        public ValueTask TermAsync(CancellationToken cancellationToken) =>
+            _message.AckTerminateAsync(cancellationToken: cancellationToken);
     }
 }

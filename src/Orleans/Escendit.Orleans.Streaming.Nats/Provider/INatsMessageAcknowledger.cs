@@ -21,4 +21,11 @@ internal interface INatsMessageAcknowledger
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>A task that completes when the request is sent.</returns>
     ValueTask InProgressAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Terminates the message (<c>+TERM</c>): the server doesn't deliver it again, whatever the delivery count.
+    /// </summary>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>A task that completes when the request is sent.</returns>
+    ValueTask TermAsync(CancellationToken cancellationToken);
 }
