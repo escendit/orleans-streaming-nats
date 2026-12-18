@@ -48,8 +48,8 @@ using NATS.Client.Core;
 /// </para>
 /// <para>
 /// <see cref="CreateReceiver(QueueId)"/> creates a <see cref="NatsQueueAdapterReceiver"/> for the partition of the
-/// queue (<see cref="NatsPartitionQueueMapper.GetPartition(QueueId)"/>), which consumes it through the durable consumer
-/// of that partition.
+/// queue with the <see cref="NatsQueueAdapterReceiverFactory"/>, which consumes it through the durable consumer of that
+/// partition.
 /// </para>
 /// </remarks>
 internal sealed partial class NatsQueueAdapter : IQueueAdapter
@@ -61,8 +61,7 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     private readonly NatsSubjectBuilder _subjectBuilder;
     private readonly CloudEventEnvelopeValidator _validator = new(requireTraceParent: false);
     private readonly ILogger<NatsQueueAdapter> _logger;
-    private readonly NatsPartitionQueueMapper _queueMapper;
-    private readonly Func<int, NatsQueueAdapterReceiver> _createReceiver;
+    private readonly NatsQueueAdapterReceiverFactory _receiverFactory;
     private readonly CancellationToken _lifetimeToken;
 
     /// <summary>
@@ -73,11 +72,8 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     /// <param name="publisher">The JetStream publisher.</param>
     /// <param name="streamIdMapper">The mapper from CloudEvents to streams.</param>
     /// <param name="formatter">The CloudEvent formatter.</param>
-    /// <param name="queueMapper">The queue mapper of the provider: gives the partition of a queue.</param>
-    /// <param name="consumerClient">Creates and binds the durable consumers of the receivers.</param>
-    /// <param name="timeProvider">The clock of the receivers.</param>
+    /// <param name="receiverFactory">Creates the receiver of each queue.</param>
     /// <param name="logger">The logger.</param>
-    /// <param name="receiverLogger">The logger of the receivers.</param>
     /// <param name="lifetimeToken">Cancelled when the provider shuts down; passed to every publish.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty, or the subject options are
@@ -88,11 +84,8 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         INatsJetStreamPublisher publisher,
         ICloudEventStreamIdMapper streamIdMapper,
         NatsCloudEventFormatter formatter,
-        NatsPartitionQueueMapper queueMapper,
-        INatsJetStreamConsumerClient consumerClient,
-        TimeProvider timeProvider,
+        NatsQueueAdapterReceiverFactory receiverFactory,
         ILogger<NatsQueueAdapter> logger,
-        ILogger<NatsQueueAdapterReceiver> receiverLogger,
         CancellationToken lifetimeToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
@@ -100,11 +93,8 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         ArgumentNullException.ThrowIfNull(publisher);
         ArgumentNullException.ThrowIfNull(streamIdMapper);
         ArgumentNullException.ThrowIfNull(formatter);
-        ArgumentNullException.ThrowIfNull(queueMapper);
-        ArgumentNullException.ThrowIfNull(consumerClient);
-        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(receiverFactory);
         ArgumentNullException.ThrowIfNull(logger);
-        ArgumentNullException.ThrowIfNull(receiverLogger);
 
         Name = name;
         _streamName = options.StreamName;
@@ -113,16 +103,7 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
         _formatter = formatter;
         _subjectBuilder = new(options.SubjectPrefix, options.PartitionCount, options.TypePrefix);
         _logger = logger;
-        _queueMapper = queueMapper;
-        _createReceiver = partition => new NatsQueueAdapterReceiver(
-            name,
-            partition,
-            options,
-            consumerClient,
-            streamIdMapper,
-            formatter,
-            timeProvider,
-            receiverLogger);
+        _receiverFactory = receiverFactory;
         _lifetimeToken = lifetimeToken;
     }
 
@@ -177,7 +158,7 @@ internal sealed partial class NatsQueueAdapter : IQueueAdapter
     /// <returns>A <see cref="NatsQueueAdapterReceiver"/> for the partition of the queue.</returns>
     /// <exception cref="ArgumentException"><paramref name="queueId"/> isn't a queue of this provider.</exception>
     public IQueueAdapterReceiver CreateReceiver(QueueId queueId) =>
-        _createReceiver(_queueMapper.GetPartition(queueId));
+        _receiverFactory.Create(queueId);
 
     private PreparedMessage Prepare<T>(StreamId streamId, T item, string paramName)
     {

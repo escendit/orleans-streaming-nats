@@ -560,19 +560,30 @@ public class NatsQueueAdapterTests
     private NatsQueueAdapter CreateAdapter(
         NatsStreamOptions? options = null,
         ICloudEventStreamIdMapper? streamIdMapper = null,
-        CancellationToken? lifetimeToken = null) =>
-        new(
+        CancellationToken? lifetimeToken = null)
+    {
+        options ??= new NatsStreamOptions();
+        streamIdMapper ??= new DefaultCloudEventStreamIdMapper();
+        var formatter = new NatsCloudEventFormatter();
+        var receiverFactory = new NatsQueueAdapterReceiverFactory(
             ProviderName,
-            options ?? new NatsStreamOptions(),
-            _publisher,
-            streamIdMapper ?? new DefaultCloudEventStreamIdMapper(),
-            new NatsCloudEventFormatter(),
+            options,
             _queueMapper,
             _consumerClient,
+            streamIdMapper,
+            formatter,
             new FakeTimeProvider(),
+            _receiverLogger);
+        return new(
+            ProviderName,
+            options,
+            _publisher,
+            streamIdMapper,
+            formatter,
+            receiverFactory,
             _logger,
-            _receiverLogger,
             lifetimeToken ?? TestContext.Current.CancellationToken);
+    }
 
     /// <summary>
     /// A custom mapper that maps every CloudEvent to one stream, without checking its attributes.
