@@ -100,11 +100,6 @@
   <PropertyGroup Condition="'$(IsTestProject)' == 'true'">
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
-    <!--
-      Exit code 8 = "zero tests ran". The test projects are still empty, so accept it for now.
-      TODO: remove once the first tests land, so an accidentally empty run fails again.
-    -->
-    <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --ignore-exit-code 8</TestingPlatformCommandLineArguments>
   </PropertyGroup>
   <ItemGroup Condition="'$(IsTestProject)' == 'true'">
     <PackageReference Include="xunit.v3.mtp-v2" />
