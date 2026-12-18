@@ -35,7 +35,7 @@ tags never do.
 | `messaging.client.sent.messages` | `{message}` | Every event the provider tried to publish | `orleans.stream.provider`, `escendit.streaming.nats.stream`, `messaging.system`, `messaging.operation.name`, and `error.type` on failure |
 | `escendit.streaming.nats.publish.rejected` | `{message}` | Every event rejected before publishing | `orleans.stream.provider`, `escendit.streaming.nats.reason`: `not_a_cloud_event`, `envelope`, `organization`, `mapping`, or `subject` |
 | `escendit.streaming.nats.receive.redelivered` | `{message}` | Every fetched message that JetStream delivered before | `orleans.stream.provider`, `messaging.consumer.group.name` |
-| `escendit.streaming.nats.dead_lettered` | `{message}` | Every message moved to the dead-letter stream | `orleans.stream.provider`, `messaging.consumer.group.name`, `escendit.streaming.nats.reason` |
+| `escendit.streaming.nats.dead_lettered` | `{message}` | Every message moved to the dead-letter stream. Not recorded yet: it's reserved for the dead-letter stream (#22) | `orleans.stream.provider`, `messaging.consumer.group.name`, `escendit.streaming.nats.reason` |
 
 The meter is created with the host's `IMeterFactory`.
 

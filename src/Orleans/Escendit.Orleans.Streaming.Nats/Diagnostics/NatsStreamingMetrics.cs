@@ -25,7 +25,7 @@ using Escendit.Orleans.Streaming.Nats.Provider;
 /// <item><description><c>escendit.streaming.nats.receive.redelivered</c>: every message a receiver fetched that
 /// JetStream had delivered before.</description></item>
 /// <item><description><c>escendit.streaming.nats.dead_lettered</c>: every message moved to the dead-letter stream,
-/// by reason.</description></item>
+/// by reason. Nothing records it yet: it's reserved for the dead-letter stream (#22).</description></item>
 /// </list>
 /// </remarks>
 internal sealed class NatsStreamingMetrics
@@ -164,6 +164,9 @@ internal sealed class NatsStreamingMetrics
     /// <summary>
     /// Records a message moved to the dead-letter stream.
     /// </summary>
+    /// <remarks>
+    /// Nothing calls it yet: it's reserved for the dead-letter stream (#22).
+    /// </remarks>
     /// <param name="consumerName">The durable consumer the message came from.</param>
     /// <param name="reason">Why the message was dead-lettered, a low-cardinality value such as
     /// <c>decode-failed</c>.</param>
