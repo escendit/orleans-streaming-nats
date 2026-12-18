@@ -3,12 +3,16 @@
 
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
 
+using System.Text;
 using System.Text.Json;
 using CloudNative.CloudEvents;
 using CloudNative.CloudEvents.Extensions;
+using NATS.Client.Core;
 
 /// <summary>
-/// Builds CloudEvents with every attribute the provider requires.
+/// Builds CloudEvents with every attribute the provider requires, as CloudEvent objects for the producer grain, or as
+/// NATS messages in binary content mode for tests that publish to JetStream directly, like a publisher outside
+/// Orleans.
 /// </summary>
 internal static class TestCloudEvents
 {
@@ -72,5 +76,43 @@ internal static class TestCloudEvents
         }
 
         return cloudEvent;
+    }
+
+    /// <summary>
+    /// Builds the headers of a test event in binary content mode: the attributes in <c>ce-</c> headers, the content
+    /// type, and the ID as <c>Nats-Msg-Id</c>.
+    /// </summary>
+    /// <param name="testEvent">The test event.</param>
+    /// <returns>The headers.</returns>
+    public static NatsHeaders CreateBinaryModeHeaders(TestEvent testEvent)
+    {
+        ArgumentNullException.ThrowIfNull(testEvent);
+
+        return new NatsHeaders
+        {
+            ["ce-specversion"] = "1.0",
+            ["ce-id"] = testEvent.Id,
+            ["ce-source"] = Source,
+            ["ce-type"] = testEvent.Type,
+            ["ce-time"] = "2026-01-02T03:04:05Z",
+            ["ce-dataschema"] = DataSchema,
+            ["ce-subject"] = testEvent.Subject,
+            ["ce-partitionkey"] = testEvent.PartitionKey,
+            ["ce-organization"] = testEvent.Organization,
+            ["Content-Type"] = DataContentType,
+            ["Nats-Msg-Id"] = testEvent.Id,
+        };
+    }
+
+    /// <summary>
+    /// Builds the body of a test event in binary content mode: its JSON data.
+    /// </summary>
+    /// <param name="testEvent">The test event.</param>
+    /// <returns>The body.</returns>
+    public static byte[] CreateBinaryModeBody(TestEvent testEvent)
+    {
+        ArgumentNullException.ThrowIfNull(testEvent);
+
+        return Encoding.UTF8.GetBytes(testEvent.Data);
     }
 }

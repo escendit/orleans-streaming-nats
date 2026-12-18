@@ -39,6 +39,17 @@ public sealed record TestEvent(
     public const string PlacedType = TypePrefix + "sales.order.placed.v1";
 
     /// <summary>
+    /// The namespace of the events that <see cref="ImplicitEventConsumerGrain"/> subscribes to implicitly. Only the
+    /// tests that use that grain publish it, so other tests never activate the grain.
+    /// </summary>
+    public const string RestartedNamespace = "sales.order.restarted.v1";
+
+    /// <summary>
+    /// The type of the events in <see cref="RestartedNamespace"/>.
+    /// </summary>
+    public const string RestartedType = TypePrefix + RestartedNamespace;
+
+    /// <summary>
     /// The default organization.
     /// </summary>
     public const string DefaultOrganization = "org-01";
@@ -63,9 +74,22 @@ public sealed record TestEvent(
     /// <param name="organization">The organization.</param>
     /// <returns>The event.</returns>
     public static TestEvent Placed(string id, string aggregateId, string organization = DefaultOrganization) =>
+        Create(id, PlacedType, aggregateId, organization);
+
+    /// <summary>
+    /// Creates an event of an order aggregate in <see cref="RestartedNamespace"/>, which
+    /// <see cref="ImplicitEventConsumerGrain"/> consumes without an explicit subscription.
+    /// </summary>
+    /// <param name="id">The event ID.</param>
+    /// <param name="aggregateId">The aggregate ID, used as the subject.</param>
+    /// <returns>The event.</returns>
+    public static TestEvent Restarted(string id, string aggregateId) =>
+        Create(id, RestartedType, aggregateId, DefaultOrganization);
+
+    private static TestEvent Create(string id, string type, string aggregateId, string organization) =>
         new(
             id,
-            PlacedType,
+            type,
             organization,
             aggregateId,
             $"{organization}/sales/order/{aggregateId}",
