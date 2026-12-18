@@ -8,6 +8,7 @@ using global::Orleans;
 /// <summary>
 /// Publishes CloudEvents through a NATS stream provider. The primary key is the name of the provider.
 /// </summary>
+[Alias("Escendit.Orleans.Streaming.Nats.IntegrationTests.IEventProducerGrain")]
 public interface IEventProducerGrain : IGrainWithStringKey
 {
     /// <summary>
@@ -15,6 +16,7 @@ public interface IEventProducerGrain : IGrainWithStringKey
     /// </summary>
     /// <param name="events">The events.</param>
     /// <returns>A task that completes when every event has been published.</returns>
+    [Alias("PublishAsync")]
     Task PublishAsync(IReadOnlyList<TestEvent> events);
 
     /// <summary>
@@ -24,5 +26,6 @@ public interface IEventProducerGrain : IGrainWithStringKey
     /// <param name="streamKey">The key of the target stream.</param>
     /// <param name="testEvent">The event.</param>
     /// <returns>A task that completes when the event has been published.</returns>
+    [Alias("PublishToAsync")]
     Task PublishToAsync(string streamNamespace, string streamKey, TestEvent testEvent);
 }

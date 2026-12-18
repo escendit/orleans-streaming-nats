@@ -11,17 +11,20 @@ using global::Orleans;
 /// <see cref="EventConsumerGrain.CreateKey"/>), and also identifies the consumer's events in
 /// <see cref="ReceivedEvents"/>.
 /// </summary>
+[Alias("Escendit.Orleans.Streaming.Nats.IntegrationTests.IEventConsumerGrain")]
 public interface IEventConsumerGrain : IGrainWithStringKey
 {
     /// <summary>
     /// Subscribes the grain to its stream, unless it is already subscribed.
     /// </summary>
     /// <returns>A task that completes when the subscription is registered.</returns>
+    [Alias("SubscribeAsync")]
     Task SubscribeAsync();
 
     /// <summary>
     /// Gets the address of the silo the activation runs on.
     /// </summary>
     /// <returns>The silo address.</returns>
+    [Alias("GetSiloAsync")]
     Task<string> GetSiloAsync();
 }
