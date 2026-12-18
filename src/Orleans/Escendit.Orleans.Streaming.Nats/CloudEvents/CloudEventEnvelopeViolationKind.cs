@@ -22,4 +22,10 @@ internal enum CloudEventEnvelopeViolationKind
     /// The attribute is set, but not to the expected type; for example, an integer <c>partitionkey</c>.
     /// </summary>
     WrongType,
+
+    /// <summary>
+    /// The attribute is a non-blank string, but not in the format the attribute requires; for example, a
+    /// <c>traceparent</c> that isn't a W3C Trace Context <c>traceparent</c>.
+    /// </summary>
+    InvalidFormat,
 }

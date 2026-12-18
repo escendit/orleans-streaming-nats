@@ -104,6 +104,36 @@ public class CloudEventEnvelopeValidatorTests
     ];
 
     /// <summary>
+    /// Gets <c>traceparent</c> values in the W3C Trace Context format.
+    /// </summary>
+    /// <returns>The values.</returns>
+    public static TheoryData<string> W3CTraceParents() =>
+    [
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00",
+    ];
+
+    /// <summary>
+    /// Gets non-blank <c>traceparent</c> values that aren't in the W3C Trace Context format.
+    /// </summary>
+    /// <returns>The values.</returns>
+    public static TheoryData<string> NonW3CTraceParents() =>
+    [
+        "42",
+        "0b6f3c1e-2d4a-4f8e-9c7b-5a1d2e3f4a5b",
+        "00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01",
+        "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+        "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "00-4bf92f3577b34da6a3ce929d0e0e473-00f067aa0ba902b7-01",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1",
+        "00_4bf92f3577b34da6a3ce929d0e0e4736_00f067aa0ba902b7_01",
+        "00-4bf92f3577b34da6a3ce929d0e0e473g-00f067aa0ba902b7-01",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-",
+        " 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    ];
+
+    /// <summary>
     /// An event with every required attribute is valid.
     /// </summary>
     [Fact]
@@ -275,6 +305,110 @@ public class CloudEventEnvelopeValidatorTests
     }
 
     /// <summary>
+    /// A <c>traceparent</c> in the W3C Trace Context format is valid.
+    /// </summary>
+    /// <param name="traceParent">The <c>traceparent</c>.</param>
+    [Theory]
+    [MemberData(nameof(W3CTraceParents))]
+    public void W3CTraceParentIsValid(string traceParent)
+    {
+        var validator = new CloudEventEnvelopeValidator();
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[TraceParent] = traceParent;
+
+        var result = validator.Validate(cloudEvent);
+
+        Assert.True(result.IsValid);
+    }
+
+    /// <summary>
+    /// A <c>traceparent</c> that isn't in the W3C Trace Context format is reported as invalid format.
+    /// </summary>
+    /// <param name="traceParent">The <c>traceparent</c>.</param>
+    [Theory]
+    [MemberData(nameof(NonW3CTraceParents))]
+    public void NonW3CTraceParentIsReported(string traceParent)
+    {
+        var validator = new CloudEventEnvelopeValidator();
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[TraceParent] = traceParent;
+
+        var result = validator.Validate(cloudEvent);
+
+        var violation = Assert.Single(result.Violations);
+        Assert.Equal(new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat), violation);
+    }
+
+    /// <summary>
+    /// When <c>traceparent</c> isn't required but is set, it must still be a W3C <c>traceparent</c>.
+    /// </summary>
+    /// <param name="traceParent">The <c>traceparent</c>.</param>
+    [Theory]
+    [MemberData(nameof(NonW3CTraceParents))]
+    public void NonW3CTraceParentIsReportedWhenNotRequired(string traceParent)
+    {
+        var validator = new CloudEventEnvelopeValidator(requireTraceParent: false);
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[TraceParent] = traceParent;
+
+        var result = validator.Validate(cloudEvent);
+
+        var violation = Assert.Single(result.Violations);
+        Assert.Equal(new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat), violation);
+    }
+
+    /// <summary>
+    /// When <c>traceparent</c> isn't required but is set to a blank string, it's reported as empty.
+    /// </summary>
+    [Fact]
+    public void BlankTraceParentIsReportedWhenNotRequired()
+    {
+        var validator = new CloudEventEnvelopeValidator(requireTraceParent: false);
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[TraceParent] = " ";
+
+        var result = validator.Validate(cloudEvent);
+
+        var violation = Assert.Single(result.Violations);
+        Assert.Equal(new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.Empty), violation);
+    }
+
+    /// <summary>
+    /// When <c>traceparent</c> isn't required but is set to a value that isn't a string, it's reported as the wrong
+    /// type.
+    /// </summary>
+    [Fact]
+    public void TraceParentWithWrongTypeIsReportedWhenNotRequired()
+    {
+        var validator = new CloudEventEnvelopeValidator(requireTraceParent: false);
+        var extension = CloudEventAttribute.CreateExtension(TraceParent, CloudEventAttributeType.Integer);
+        var cloudEvent = CreateCompleteEvent([extension]);
+        cloudEvent[extension] = 6;
+
+        var result = validator.Validate(cloudEvent);
+
+        var violation = Assert.Single(result.Violations);
+        Assert.Equal(new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.WrongType), violation);
+    }
+
+    /// <summary>
+    /// An invalid-format violation's description doesn't contain the attribute's value.
+    /// </summary>
+    [Fact]
+    public void InvalidFormatDescriptionDoesNotContainValue()
+    {
+        const string value = "correlation-424242";
+        var validator = new CloudEventEnvelopeValidator();
+        var cloudEvent = CreateCompleteEvent();
+        cloudEvent[TraceParent] = value;
+
+        var result = validator.Validate(cloudEvent);
+
+        var violation = Assert.Single(result.Violations);
+        Assert.DoesNotContain(value, violation.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A violation's description names the attribute and the problem, but never the attribute's value.
     /// </summary>
     /// <param name="kind">The name of the kind of violation; the enum is internal, so a public test can't take it.</param>
@@ -283,6 +417,7 @@ public class CloudEventEnvelopeValidatorTests
     [InlineData(nameof(CloudEventEnvelopeViolationKind.Missing), "CloudEvent attribute 'partitionkey' is missing.")]
     [InlineData(nameof(CloudEventEnvelopeViolationKind.Empty), "CloudEvent attribute 'partitionkey' is empty.")]
     [InlineData(nameof(CloudEventEnvelopeViolationKind.WrongType), "CloudEvent attribute 'partitionkey' has the wrong type.")]
+    [InlineData(nameof(CloudEventEnvelopeViolationKind.InvalidFormat), "CloudEvent attribute 'partitionkey' has the wrong format.")]
     public void ViolationDescriptionNamesAttributeAndProblem(string kind, string expected)
     {
         var violation = new CloudEventEnvelopeViolation(PartitionKey, Enum.Parse<CloudEventEnvelopeViolationKind>(kind));

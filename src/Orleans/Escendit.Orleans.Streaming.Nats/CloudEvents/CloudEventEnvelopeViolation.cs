@@ -21,6 +21,7 @@ internal readonly record struct CloudEventEnvelopeViolation(string AttributeName
         CloudEventEnvelopeViolationKind.Missing => "is missing",
         CloudEventEnvelopeViolationKind.Empty => "is empty",
         CloudEventEnvelopeViolationKind.WrongType => "has the wrong type",
+        CloudEventEnvelopeViolationKind.InvalidFormat => "has the wrong format",
         _ => "is invalid",
     };
 }

@@ -3,6 +3,7 @@
 
 namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
+using System.Diagnostics;
 using CloudNative.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Conventions;
 
@@ -12,8 +13,9 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// <remarks>
 /// <para>
 /// The validator checks, in this order: <c>id</c>, <c>source</c>, <c>type</c>, <c>time</c>, <c>datacontenttype</c>,
-/// <c>dataschema</c>, <c>subject</c>, and the extensions <c>partitionkey</c>, <c>organization</c>, and, when
-/// <see cref="RequireTraceParent"/> is set, <c>traceparent</c>.
+/// <c>dataschema</c>, <c>subject</c>, and the extensions <c>partitionkey</c>, <c>organization</c>, and
+/// <c>traceparent</c>. <c>traceparent</c> may be missing only when <see cref="RequireTraceParent"/> is
+/// <see langword="false"/>; if it's set, it's always checked.
 /// </para>
 /// <para>
 /// Every attribute must be set. The string attributes must not be empty or whitespace only, and the extensions must
@@ -22,8 +24,15 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// <c>specversion</c> isn't checked: the SDK always sets it, and 1.0 is the only version it supports.
 /// </para>
 /// <para>
-/// The validator doesn't check formats, such as the <c>type</c> prefix, subject tokens, or the W3C trace context
-/// syntax. <see cref="NatsSubjectBuilder"/> checks the values that go into the NATS subject.
+/// <c>traceparent</c> must be a W3C Trace Context <c>traceparent</c>, as the CloudEvents Distributed Tracing
+/// extension defines it. The validator checks it with <see cref="ActivityContext.TryParse(string, string?, out ActivityContext)"/>,
+/// so .NET tracing can always read it: exactly the four version <c>00</c> fields, in lower-case hex, with trace and
+/// span IDs that aren't all zeros. <see cref="ActivityContext.TryParse(string, string?, out ActivityContext)"/>
+/// doesn't check the <c>-</c> delimiters, so the validator checks them itself.
+/// </para>
+/// <para>
+/// The validator doesn't check other formats, such as the <c>type</c> prefix or subject tokens.
+/// <see cref="NatsSubjectBuilder"/> checks the values that go into the NATS subject.
 /// </para>
 /// </remarks>
 internal sealed class CloudEventEnvelopeValidator
@@ -34,10 +43,31 @@ internal sealed class CloudEventEnvelopeValidator
     internal const string TraceParentAttribute = "traceparent";
 
     /// <summary>
+    /// The delimiter between the fields of a W3C <c>traceparent</c>: <c>{version}-{trace-id}-{parent-id}-{flags}</c>.
+    /// </summary>
+    private const char TraceParentDelimiter = '-';
+
+    /// <summary>
+    /// The index of the delimiter before the trace ID: after the 2-digit version.
+    /// </summary>
+    private const int TraceIdDelimiterIndex = 2;
+
+    /// <summary>
+    /// The index of the delimiter before the parent (span) ID: after the 32-digit trace ID.
+    /// </summary>
+    private const int SpanIdDelimiterIndex = 35;
+
+    /// <summary>
+    /// The index of the delimiter before the flags: after the 16-digit parent ID.
+    /// </summary>
+    private const int FlagsDelimiterIndex = 52;
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="CloudEventEnvelopeValidator"/> class.
     /// </summary>
     /// <param name="requireTraceParent">Whether <c>traceparent</c> is required. The publish path passes
-    /// <see langword="false"/> because it sets a missing <c>traceparent</c> itself.</param>
+    /// <see langword="false"/> because it sets a missing <c>traceparent</c> itself. A <c>traceparent</c> that is set
+    /// is checked either way.</param>
     public CloudEventEnvelopeValidator(bool requireTraceParent = true)
     {
         RequireTraceParent = requireTraceParent;
@@ -72,9 +102,9 @@ internal sealed class CloudEventEnvelopeValidator
         CheckString(cloudEvent, NatsSubjectBuilder.PartitionKeyAttribute, ref violations);
         CheckString(cloudEvent, NatsSubjectBuilder.OrganizationAttribute, ref violations);
 
-        if (RequireTraceParent)
+        if (RequireTraceParent || cloudEvent[TraceParentAttribute] is not null)
         {
-            CheckString(cloudEvent, TraceParentAttribute, ref violations);
+            CheckTraceParent(cloudEvent, ref violations);
         }
 
         return CloudEventEnvelopeValidationResult.FromViolations(violations);
@@ -91,7 +121,26 @@ internal sealed class CloudEventEnvelopeValidator
         }
     }
 
-    private static void CheckString(
+    private static void CheckTraceParent(CloudEvent cloudEvent, ref List<CloudEventEnvelopeViolation>? violations)
+    {
+        if (CheckString(cloudEvent, TraceParentAttribute, ref violations) is { } traceParent
+            && !IsW3CTraceParent(traceParent))
+        {
+            Add(ref violations, TraceParentAttribute, CloudEventEnvelopeViolationKind.InvalidFormat);
+        }
+    }
+
+    private static bool IsW3CTraceParent(string traceParent) =>
+        ActivityContext.TryParse(traceParent, traceState: null, out _)
+        && traceParent[TraceIdDelimiterIndex] == TraceParentDelimiter
+        && traceParent[SpanIdDelimiterIndex] == TraceParentDelimiter
+        && traceParent[FlagsDelimiterIndex] == TraceParentDelimiter;
+
+    /// <summary>
+    /// Checks that an attribute is set to a non-blank string, and adds a violation if it isn't.
+    /// </summary>
+    /// <returns>The value if it's a non-blank string; otherwise, <see langword="null"/>.</returns>
+    private static string? CheckString(
         CloudEvent cloudEvent,
         string attributeName,
         ref List<CloudEventEnvelopeViolation>? violations)
@@ -100,15 +149,15 @@ internal sealed class CloudEventEnvelopeValidator
         {
             case null:
                 Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Missing);
-                break;
+                return null;
             case string value when string.IsNullOrWhiteSpace(value):
                 Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Empty);
-                break;
-            case string:
-                break;
+                return null;
+            case string value:
+                return value;
             default:
                 Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.WrongType);
-                break;
+                return null;
         }
     }
 
