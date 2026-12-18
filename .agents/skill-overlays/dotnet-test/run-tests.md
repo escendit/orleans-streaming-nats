@@ -48,9 +48,10 @@ dotnet test --solution Solution.slnx -c Release --list-tests --no-build         
   them. Without Docker, report the integration run as **blocked**, not failed.
 - **TRX and diagnostics:** use the MTP options (`--report-xunit-trx`, `--diagnostic`), not
   `--logger`. CI writes the TRX files it uploads; don't add a package only for a local run.
-- **Coverage:** this repository has no coverage tooling yet. Don't add a package to get a
-  coverage number. If a task needs coverage, propose `coverlet.mtp` (Cobertura output), pinned
-  in `Directory.Packages.props`, in an issue first.
+- **Coverage:** every test project has `coverlet.MTP` (from `Directory.Build.props`). Collect
+  coverage with `--coverlet` and the options in
+  [`AGENTS.md` → Commands](../../../AGENTS.md#commands), with the reports in
+  `<TESTAGENT_DIR>/results`. Don't add another coverage package.
 
 ## Never
 

@@ -32,5 +32,7 @@
   <!-- Testing -->
   <ItemGroup>
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4" />
+    <!-- Code coverage on Microsoft.Testing.Platform (MIT). See "Code coverage" in AGENTS.md. -->
+    <PackageVersion Include="coverlet.MTP" Version="10.1.1" />
   </ItemGroup>
 </Project>

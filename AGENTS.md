@@ -67,6 +67,19 @@ dotnet test --solution Solution.slnx -c Release --list-tests --no-build         
 The discovery check doesn't build, so run it after `dotnet build -c Release`. On a tree that isn't built, it reports
 "No test projects were found." and exits with 1.
 
+Code coverage uses `coverlet.MTP`, which `Directory.Build.props` adds to every test project. To collect it locally the
+way CI does, with the reports written outside the repository:
+
+```sh
+dotnet test --project tests/Orleans/Escendit.Orleans.Streaming.Nats.Tests -c Release \
+  --results-directory "$(mktemp -d)" --coverlet --coverlet-output-format opencover \
+  --coverlet-include '[Escendit.Orleans.Streaming.Nats]*' --coverlet-exclude-by-attribute GeneratedCodeAttribute
+```
+
+Coverage covers the library only: `--coverlet-include` drops the test and third-party assemblies, and
+`--coverlet-exclude-by-attribute` drops generated code (Orleans code generation marks its output with
+`GeneratedCodeAttribute`). Use the same options for the integration tests.
+
 An agent's scoped run in a fix cycle narrows the scope with an xUnit v3 filter and sets the expected test count (see
 [Writing and fixing tests with agents](#writing-and-fixing-tests-with-agents)):
 
@@ -118,7 +131,8 @@ dotnet run --no-cache .agents/skills/find-untested-sources/scripts/Find-Untested
   `packages.lock.json` files. CI restores in locked mode (`CI=true`) and fails on a stale lock file.
 - Lock files must not be edited by hand.
 - Don't add a dependency without a reason in the PR. Prefer well-maintained packages with a licence on the
-  dependency review allow-list (see [CI](#ci)).
+  dependency review allow-list (see [CI](#ci)). The allow-list is for code; unaltered CI and build tools follow the
+  tool exemption there.
 
 ## Test-first workflow
 
@@ -146,7 +160,11 @@ Every change that adds or changes behaviour starts with a test.
   mode (`"test": { "runner": "Microsoft.Testing.Platform" }` in `global.json`).
   - Don't add VSTest-only packages or switches: `Microsoft.NET.Test.Sdk`, `xunit.runner.visualstudio`, xUnit v2
     (`xunit`), `--collect`, `coverlet.collector`, or `coverlet.msbuild`.
-  - Don't add `Microsoft.Testing.Extensions.CodeCoverage`: its licence isn't on the allow-list.
+  - Don't add `Microsoft.Testing.Extensions.CodeCoverage` or use `--coverage`: its licence isn't on the allow-list.
+- **Coverage:** `coverlet.MTP` (MIT), the Coverlet extension for Microsoft.Testing.Platform, is added to every
+  `*Tests` project by `Directory.Build.props`. Collect coverage with `--coverlet` (see [Commands](#commands)).
+  SonarQube Cloud reports it and applies the coverage conditions of its quality gate (see [CI](#ci)); there's no local
+  minimum.
 - **Assertions:** xUnit's built-in `Assert`. Don't add an assertion library (FluentAssertions, Shouldly,
   AwesomeAssertions) without agreeing on it in an issue first.
 - **Layout:** test projects live under `tests/`, grouped by namespace, and mirror the project under test:
@@ -444,6 +462,14 @@ scanning, and the job fails if any alert is high or critical (security severity 
   management or transitive packages.
 - **Review dependencies** (pull requests): fails on any new dependency with a known vulnerability, or on a license
   outside the allow-list: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC.
+  - The allow-list applies to **code**: the library, the tests, and every package they reference or ship.
+  - **Tools** are exempt when we run them unaltered in CI or the build, and they aren't referenced by or shipped with
+    the software: GitHub Actions and the .NET tools in `.config/dotnet-tools.json`. They may use another open-source
+    licence, such as LGPL-3.0. We don't modify or redistribute them, so the licence puts no obligations on our code.
+  - An exempt action gets its own `allow-dependencies-licenses` entry (a purl without a version) with a comment in
+    `dependency-review.yml`. Never widen `allow-licenses` for a tool. Today's exemptions:
+    `SonarSource/sonarqube-auth-action` (LGPL-3.0). `dotnet-sonarscanner` (LGPL-3.0) is a .NET tool, which the
+    dependency graph doesn't list.
 
 `.github/workflows/conventional-commits.yml` runs on pull requests (opened, edited, synchronized, reopened) and in
 the merge queue. It checks the rules in *Commit messages* with `scripts/check-commit-message.sh --strict`. It has
@@ -469,6 +495,34 @@ jobs:
   doesn't succeed, it fails instead of being skipped, because GitHub counts a skipped required check as passed. Like
   the conventional commit checks, it has no `paths` filter.
 
+`.github/workflows/sonar.yml` runs CI-based
+[SonarQube Cloud](https://sonarcloud.io/project/overview?id=escendit_orleans-streaming-nats) analysis (project
+`escendit_orleans-streaming-nats`) on pushes to `main`, on pull requests, and on manual dispatch. Its
+**SonarQube Cloud analysis** job:
+
+1. Checks out the full history (`fetch-depth: 0`), so SonarQube Cloud can tell new code from old.
+2. Installs the SDK from `global.json`, a JDK (the scanner runs on Java), and `dotnet-sonarscanner`, which is pinned
+   in the local tool manifest `.config/dotnet-tools.json`.
+3. Wraps a locked restore, a Release build, and the unit and integration tests in `dotnet-sonarscanner begin` and
+   `end`. The tests collect coverage with `coverlet.MTP` in OpenCover format (`sonar.cs.opencover.reportsPaths`) and
+   write TRX files (`sonar.cs.vstest.reportsPaths`). SonarQube Cloud shows test execution data only for `main`.
+4. Sends the analysis only when the build and every test passed, and uploads the coverage reports (`coverage`
+   artifact).
+
+Notes:
+
+- **Secretless analysis:** there's no stored token. The job (the only one with `id-token: write`) exchanges its GitHub
+  OIDC token for a short-lived, project-scoped SonarQube Cloud token with `SonarSource/sonarqube-auth-action`. It does
+  that once before `begin` and once before `end`, and passes each token only to that step (`export-env: false`).
+  Secretless analysis is turned on in the SonarQube Cloud organization settings, and the repository must stay bound
+  to the project. Any workflow in this repository can get a token for the project, so treat changes to workflows
+  as security-relevant.
+- It's skipped for pull requests from forks: GitHub doesn't grant `id-token: write` to them.
+- It doesn't wait for the quality gate. SonarQube Cloud reports the gate on the pull request through its GitHub app.
+- **Automatic analysis** in SonarQube Cloud (*Administration → Analysis Method*) must stay **off**. It can't import
+  coverage, and a scanner run fails while it's on.
+- The analysis builds the solution a second time, so the main build job never gets `id-token: write`.
+
 Which of these checks block a merge is listed in [Gate status](#gate-status).
 
 Workflow rules:
@@ -477,6 +531,8 @@ Workflow rules:
 - Pin every action to a full commit SHA and put the version in a comment
   (`uses: actions/checkout@<sha> # v7.0.1`). When you update an action, update the SHA and the comment together.
 - Pin downloaded tools to a version and a SHA-256 checksum (see the Betterleaks install step).
+- Pin .NET tools to an exact version in the local tool manifest (`.config/dotnet-tools.json`), and install them with
+  `dotnet tool restore`.
 
 ## Security
 
@@ -502,6 +558,7 @@ The repository is public, so the `main` ruleset can require status checks, signa
 | `Vendored agent skills` (`agent-skills.yml`, see [Vendored agent skills](#vendored-agent-skills)) | Enforced | — |
 | `Analyze (C#)` (`codeql.yml`) | Runs | It's added to the ruleset's required status checks |
 | `Build, test, pack`, `Secret scan` (`ci.yml`) | Runs | They're added to the ruleset's required status checks |
+| `SonarQube Cloud analysis` (`sonar.yml`), and the SonarQube Cloud quality gate on pull requests | Runs | They're added to the ruleset's required status checks |
 | `Submit dependency snapshot`, `Review dependencies` (`dependency-review.yml`) | Runs | `Review dependencies` is added to the ruleset's required status checks |
 | Betterleaks and the commit message checker as local hooks (`.pre-commit-config.yaml`) | Runs | Never: local hooks are opt-in. The CI jobs above are the gate |
 
