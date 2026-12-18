@@ -27,8 +27,9 @@ using global::Orleans.Runtime;
 /// </para>
 /// <para>
 /// The type, the organization, and the subject follow the rules of the NATS subject, so an event this mapper accepts
-/// has a valid subject. The organization must also not contain <c>/</c>, so the key splits back at its first
-/// <c>/</c>; the aggregate ID may contain <c>/</c>.
+/// has a valid subject. The event type and the organization must also not contain <c>/</c>: Orleans writes a stream
+/// ID as <c>{namespace}/{key}</c> and parses it back at the first <c>/</c>, and the key splits back at its first
+/// <c>/</c>. The aggregate ID may contain <c>/</c>.
 /// </para>
 /// </remarks>
 public sealed class DefaultCloudEventStreamIdMapper : ICloudEventStreamIdMapper
@@ -63,7 +64,7 @@ public sealed class DefaultCloudEventStreamIdMapper : ICloudEventStreamIdMapper
     /// <exception cref="ArgumentException">The <c>type</c>, <c>organization</c>, or <c>subject</c> is missing or not
     /// a string; the type doesn't start with <see cref="TypePrefix"/> or isn't
     /// <c>{domain}.{entity}.{event}.v{major}</c>; the organization or the subject isn't a valid subject token; or the
-    /// organization contains <c>/</c>.</exception>
+    /// event type or the organization contains <c>/</c>.</exception>
     public StreamId GetStreamId(CloudEvent cloudEvent)
     {
         ArgumentNullException.ThrowIfNull(cloudEvent);
@@ -73,6 +74,15 @@ public sealed class DefaultCloudEventStreamIdMapper : ICloudEventStreamIdMapper
         var subject = CloudEventAttributes.GetRequiredString(cloudEvent, cloudEvent.SpecVersion.SubjectAttribute.Name);
 
         var eventType = NatsEventType.Parse(type, TypePrefix, nameof(cloudEvent));
+
+        // Orleans writes a StreamId as '{namespace}/{key}' and parses it back at the first '/'.
+        if (eventType.Contains(NatsStreamKey.Separator))
+        {
+            throw new ArgumentException(
+                $"CloudEvent type '{type}' must not contain '{NatsStreamKey.Separator}' after the type prefix.",
+                nameof(cloudEvent));
+        }
+
         ThrowIfInvalidToken(CloudEventAttributes.Organization, organization, nameof(cloudEvent));
         if (organization.Contains(NatsStreamKey.Separator, StringComparison.Ordinal))
         {

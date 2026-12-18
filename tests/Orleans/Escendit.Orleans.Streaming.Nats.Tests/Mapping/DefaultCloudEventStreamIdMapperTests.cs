@@ -192,6 +192,25 @@ public class DefaultCloudEventStreamIdMapperTests
     }
 
     /// <summary>
+    /// A type whose event type contains <c>/</c> is rejected: Orleans writes a <see cref="StreamId"/> as
+    /// <c>{namespace}/{key}</c> and parses it back at the first <c>/</c>, so the namespace must not contain one.
+    /// </summary>
+    /// <param name="type">The CloudEvent type.</param>
+    [Theory]
+    [InlineData("com.escendit.sa/les.order.placed.v1")]
+    [InlineData("com.escendit.sales.or/der.placed.v1")]
+    [InlineData("com.escendit.sales.order.pla/ced.v1")]
+    public void RejectsEventTypeContainingSlash(string type)
+    {
+        var mapper = new DefaultCloudEventStreamIdMapper();
+
+        var exception = Assert.Throws<ArgumentException>(() => mapper.GetStreamId(CreateEvent(type: type)));
+
+        Assert.Equal("cloudEvent", exception.ParamName);
+        Assert.Contains("'/'", exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// An organization that isn't a valid subject token is rejected.
     /// </summary>
     /// <param name="organization">The organization.</param>
