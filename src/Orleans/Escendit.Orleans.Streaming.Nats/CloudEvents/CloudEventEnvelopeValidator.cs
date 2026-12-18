@@ -23,8 +23,8 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// isn't a W3C <c>traceparent</c>. See <see cref="CloudEventAttributes.CorrelationId"/>.
 /// </para>
 /// <para>
-/// Every other attribute must be set. The string attributes must not be empty or whitespace only, and the extensions must
-/// be strings. The CloudEvents SDK already keeps <c>source</c>, <c>dataschema</c>, and <c>datacontenttype</c>
+/// Every other attribute must be set. The string attributes must not be empty or whitespace only, and the extensions
+/// must be strings. The CloudEvents SDK already keeps <c>source</c>, <c>dataschema</c>, and <c>datacontenttype</c>
 /// non-empty and gives the core attributes their types, so for those the validator only checks that they're set.
 /// <c>specversion</c> isn't checked: the SDK always sets it, and 1.0 is the only version it supports.
 /// </para>
