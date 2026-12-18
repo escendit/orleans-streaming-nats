@@ -247,12 +247,12 @@ examples; the override wins.
 | `quality-ci/references/workflows.md`: actions pinned to tags (`actions/checkout@v4`, ...), and most example workflows don't declare `permissions:` | Pin actions to a full commit SHA with the version in a comment. Declare `permissions:` explicitly, defaulting to `contents: read` |
 | `quality-ci/references/workflows.md` and `reportgenerator/references/reportgenerator.md`: `dotnet tool install -g ...` (global, unpinned tools) | A tool gets an exact version in a local tool manifest (`.config/dotnet-tools.json`), and needs a reason in the PR |
 | `quality-ci/references/workflows.md`: `actions/setup-dotnet` with `dotnet-version: '9.x'`, and an SDK matrix | Install the SDK pinned in `global.json` with `global-json-file: global.json`. No SDK matrix |
-| `coverlet/SKILL.md`, `coverlet/references/*.md`, `quality-ci/references/*.md`: `coverlet.collector`, `coverlet.msbuild`, `--collect:"XPlat Code Coverage"`, and `coverlet.console` installed globally | Only `coverlet.mtp` would fit Microsoft.Testing.Platform, and this repository has no coverage tooling yet. Adding it is its own proposal |
+| `coverlet/SKILL.md`, `coverlet/references/*.md`, `quality-ci/references/*.md`: `coverlet.collector`, `coverlet.msbuild`, `--collect:"XPlat Code Coverage"`, and `coverlet.console` installed globally | Coverage comes from `coverlet.MTP` (`--coverlet`, see AGENTS.md → Commands). Flag any other coverage package or switch |
 | `coverlet/references/commands.md`: uploads to Codecov with `codecov/codecov-action@v4` | Not adopted. A new action or external service needs a justification and a SHA pin |
 | `code-analysis/references/rules.md` and `code-analysis/references/config.md`: `#pragma warning disable`, `[SuppressMessage]`, and `<NoWarn>` examples | Never on security rules (CA2xxx, CA3xxx, CA5xxx). Any other suppression stays local, with a `Justification` |
 | `code-analysis/SKILL.md`: gradual warning promotion | Warnings are errors already (`TreatWarningsAsErrors`), and the security rules are errors in `.globalconfig`. Never lower them |
 | `analyzer-config/references/template.md`: `.editorconfig` severity templates, `dotnet_analyzer_diagnostic.severity = none` for generated paths, and test-folder overlays that turn rules off | Analyzer severities live in `.globalconfig`. Only real generated code may be excluded. Never turn off security rules, in tests or anywhere else |
-| `quality-ci/SKILL.md`, `quality-ci/references/workflows.md`, `reportgenerator/references/formats.md`: Sonar, ReSharper command-line tools, Stryker, and other third-party tools | Not adopted. Each needs a decision, a licence check, and pinning first |
+| `quality-ci/SKILL.md`, `quality-ci/references/workflows.md`, `reportgenerator/references/formats.md`: Sonar, ReSharper command-line tools, Stryker, and other third-party tools | SonarQube Cloud runs in `sonar.yml` with `dotnet-sonarscanner` pinned in `.config/dotnet-tools.json` (see AGENTS.md → CI). Anything else isn't adopted: it needs a decision, a licence check, and pinning first |
 
 ## Routing map
 
@@ -264,7 +264,7 @@ examples; the override wins.
 | `AnalysisLevel`, `TreatWarningsAsErrors`, MSBuild analyzer settings | `code-analysis` | `code-analysis/references/config.md` |
 | `.globalconfig` and analyzer severity ownership | `analyzer-config` | `analyzer-config/references/analyzer-config.md`, `analyzer-config/references/rules.md` |
 | CI quality gates and workflow changes | `quality-ci` | `quality-ci/references/checklist.md`, then `quality-ci/references/workflows.md` with the overrides applied |
-| Coverage collection and reports | `coverlet`, `reportgenerator` | Only when a coverage proposal is under review, with the overrides applied |
+| Coverage collection and reports | `coverlet`, `reportgenerator` | With the overrides applied: `coverlet.MTP` only, and reports outside the repository |
 | Tests added or changed in the diff | `grade-tests` | `.agents/skills/grade-tests/SKILL.md`, on the changed test methods only |
 
 ## Deliver

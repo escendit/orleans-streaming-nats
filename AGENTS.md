@@ -67,6 +67,19 @@ dotnet test --solution Solution.slnx -c Release --list-tests --no-build         
 The discovery check doesn't build, so run it after `dotnet build -c Release`. On a tree that isn't built, it reports
 "No test projects were found." and exits with 1.
 
+Code coverage uses `coverlet.MTP`, which `Directory.Build.props` adds to every test project. To collect it locally the
+way CI does, with the reports written outside the repository:
+
+```sh
+dotnet test --project tests/Orleans/Escendit.Orleans.Streaming.Nats.Tests -c Release \
+  --results-directory "$(mktemp -d)" --coverlet --coverlet-output-format opencover \
+  --coverlet-include '[Escendit.Orleans.Streaming.Nats]*' --coverlet-exclude-by-attribute GeneratedCodeAttribute
+```
+
+Coverage covers the library only: `--coverlet-include` drops the test and third-party assemblies, and
+`--coverlet-exclude-by-attribute` drops generated code (Orleans code generation marks its output with
+`GeneratedCodeAttribute`). Use the same options for the integration tests.
+
 An agent's scoped run in a fix cycle narrows the scope with an xUnit v3 filter and sets the expected test count (see
 [Writing and fixing tests with agents](#writing-and-fixing-tests-with-agents)):
 
@@ -146,7 +159,11 @@ Every change that adds or changes behaviour starts with a test.
   mode (`"test": { "runner": "Microsoft.Testing.Platform" }` in `global.json`).
   - Don't add VSTest-only packages or switches: `Microsoft.NET.Test.Sdk`, `xunit.runner.visualstudio`, xUnit v2
     (`xunit`), `--collect`, `coverlet.collector`, or `coverlet.msbuild`.
-  - Don't add `Microsoft.Testing.Extensions.CodeCoverage`: its licence isn't on the allow-list.
+  - Don't add `Microsoft.Testing.Extensions.CodeCoverage` or use `--coverage`: its licence isn't on the allow-list.
+- **Coverage:** `coverlet.MTP` (MIT), the Coverlet extension for Microsoft.Testing.Platform, is added to every
+  `*Tests` project by `Directory.Build.props`. Collect coverage with `--coverlet` (see [Commands](#commands)).
+  SonarQube Cloud reports it and applies the coverage conditions of its quality gate (see [CI](#ci)); there's no local
+  minimum.
 - **Assertions:** xUnit's built-in `Assert`. Don't add an assertion library (FluentAssertions, Shouldly,
   AwesomeAssertions) without agreeing on it in an issue first.
 - **Layout:** test projects live under `tests/`, grouped by namespace, and mirror the project under test:
@@ -469,6 +486,30 @@ jobs:
   doesn't succeed, it fails instead of being skipped, because GitHub counts a skipped required check as passed. Like
   the conventional commit checks, it has no `paths` filter.
 
+`.github/workflows/sonar.yml` runs CI-based
+[SonarQube Cloud](https://sonarcloud.io/project/overview?id=escendit_orleans-streaming-nats) analysis (project
+`escendit_orleans-streaming-nats`) on pushes to `main`, on pull requests, and on manual dispatch. Its
+**SonarQube Cloud analysis** job:
+
+1. Checks out the full history (`fetch-depth: 0`), so SonarQube Cloud can tell new code from old.
+2. Installs the SDK from `global.json`, a JDK (the scanner runs on Java), and `dotnet-sonarscanner`, which is pinned
+   in the local tool manifest `.config/dotnet-tools.json`.
+3. Wraps a locked restore, a Release build, and the unit and integration tests in `dotnet-sonarscanner begin` and
+   `end`. The tests collect coverage with `coverlet.MTP` in OpenCover format (`sonar.cs.opencover.reportsPaths`) and
+   write TRX files (`sonar.cs.vstest.reportsPaths`). SonarQube Cloud shows test execution data only for `main`.
+4. Sends the analysis only when the build and every test passed, and uploads the coverage reports (`coverage`
+   artifact).
+
+Notes:
+
+- The job is the only one that gets the `SONAR_TOKEN` repository secret, and only in the `begin` and `end` steps.
+- It's skipped for pull requests from forks: they don't get repository secrets, and fork code must never run in a job
+  that holds one.
+- It doesn't wait for the quality gate. SonarQube Cloud reports the gate on the pull request through its GitHub app.
+- **Automatic analysis** in SonarQube Cloud (*Administration → Analysis Method*) must stay **off**. It can't import
+  coverage, and a scanner run fails while it's on.
+- The analysis builds the solution a second time, so the main build job never holds the token.
+
 Which of these checks block a merge is listed in [Gate status](#gate-status).
 
 Workflow rules:
@@ -477,6 +518,8 @@ Workflow rules:
 - Pin every action to a full commit SHA and put the version in a comment
   (`uses: actions/checkout@<sha> # v7.0.1`). When you update an action, update the SHA and the comment together.
 - Pin downloaded tools to a version and a SHA-256 checksum (see the Betterleaks install step).
+- Pin .NET tools to an exact version in the local tool manifest (`.config/dotnet-tools.json`), and install them with
+  `dotnet tool restore`.
 
 ## Security
 
@@ -502,6 +545,7 @@ The repository is public, so the `main` ruleset can require status checks, signa
 | `Vendored agent skills` (`agent-skills.yml`, see [Vendored agent skills](#vendored-agent-skills)) | Enforced | — |
 | `Analyze (C#)` (`codeql.yml`) | Runs | It's added to the ruleset's required status checks |
 | `Build, test, pack`, `Secret scan` (`ci.yml`) | Runs | They're added to the ruleset's required status checks |
+| `SonarQube Cloud analysis` (`sonar.yml`), and the SonarQube Cloud quality gate on pull requests | Runs | They're added to the ruleset's required status checks |
 | `Submit dependency snapshot`, `Review dependencies` (`dependency-review.yml`) | Runs | `Review dependencies` is added to the ruleset's required status checks |
 | Betterleaks and the commit message checker as local hooks (`.pre-commit-config.yaml`) | Runs | Never: local hooks are opt-in. The CI jobs above are the gate |
 
