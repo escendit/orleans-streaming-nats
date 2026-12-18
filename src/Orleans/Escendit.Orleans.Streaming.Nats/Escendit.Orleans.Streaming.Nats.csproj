@@ -8,6 +8,7 @@
     <PackageReference Include="CloudNative.CloudEvents.SystemTextJson" />
     <PackageReference Include="Microsoft.Orleans.Streaming" />
     <PackageReference Include="NATS.Client.Core" />
+    <PackageReference Include="NATS.Client.JetStream" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Escendit.Orleans.Streaming.Nats.Tests" />
