@@ -39,4 +39,31 @@ internal static partial class Log
         Level = LogLevel.Information,
         Message = "NATS stream provider '{ProviderName}': stream '{StreamName}' captures '{Subject}'.")]
     public static partial void StreamVerified(this ILogger logger, string providerName, string streamName, string subject);
+
+    /// <summary>
+    /// Logs a stream the provider created.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="streamName">The JetStream stream name.</param>
+    /// <param name="subject">The subject the stream captures.</param>
+    [LoggerMessage(
+        EventId = 23,
+        Level = LogLevel.Information,
+        Message = "NATS stream provider '{ProviderName}': created stream '{StreamName}', which captures '{Subject}'.")]
+    public static partial void StreamCreated(this ILogger logger, string providerName, string streamName, string subject);
+
+    /// <summary>
+    /// Logs an existing stream the provider updated: it added the subject or set the duplicate window, and kept the
+    /// other settings.
+    /// </summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="providerName">The provider name.</param>
+    /// <param name="streamName">The JetStream stream name.</param>
+    /// <param name="subject">The subject the stream captures.</param>
+    [LoggerMessage(
+        EventId = 24,
+        Level = LogLevel.Information,
+        Message = "NATS stream provider '{ProviderName}': updated stream '{StreamName}', which captures '{Subject}'.")]
+    public static partial void StreamUpdated(this ILogger logger, string providerName, string streamName, string subject);
 }

@@ -242,6 +242,269 @@ public sealed class NatsStreamProvisionerTests
             entry => AssertStreamLogged(entry, DeadLetterStream, DeadLetterSubject));
     }
 
+    /// <summary>
+    /// With provisioning on, missing streams are created: on file storage, with limits retention, the configured
+    /// duplicate window, and the subject each must capture.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningCreatesBothStreamsWithTheConfiguredSettings()
+    {
+        var duplicateWindow = TimeSpan.FromMinutes(5);
+
+        await CreateProvisioner(options =>
+        {
+            options.ProvisionStreams = true;
+            options.DuplicateWindow = duplicateWindow;
+        }).EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Collection(
+            _client.Created,
+            config => AssertProvisioned(config, EventStream, EventSubject, duplicateWindow),
+            config => AssertProvisioned(config, DeadLetterStream, DeadLetterSubject, duplicateWindow));
+        Assert.Empty(_client.Updated);
+    }
+
+    /// <summary>
+    /// With provisioning on, the streams are named after the options, and capture the configured subject prefixes.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningUsesTheConfiguredStreamsAndSubjects()
+    {
+        await CreateProvisioner(options =>
+        {
+            options.ProvisionStreams = true;
+            options.StreamName = "ORDERS";
+            options.SubjectPrefix = "orders.in";
+            options.DeadLetterStreamName = "ORDERS_DLQ";
+            options.DeadLetterSubjectPrefix = "orders-dlq";
+        }).EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Collection(
+            _client.Created,
+            config => AssertProvisioned(config, "ORDERS", "orders.in.>", NatsStreamOptions.DefaultDuplicateWindow),
+            config => AssertProvisioned(config, "ORDERS_DLQ", "orders-dlq.>", NatsStreamOptions.DefaultDuplicateWindow));
+    }
+
+    /// <summary>
+    /// With provisioning on, an existing stream keeps the settings an operator chose, and its other subjects. Only the
+    /// duplicate window is set, and the subject is added.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningKeepsTheSettingsOfAnExistingStream()
+    {
+        AddBothStreams();
+        _client.Add(new StreamConfig(EventStream, ["other.>"])
+        {
+            NumReplicas = 3,
+            MaxAge = TimeSpan.FromDays(7),
+            Description = "Managed by operations.",
+        });
+
+        await CreateProvisioner(options =>
+        {
+            options.ProvisionStreams = true;
+            options.DuplicateWindow = TimeSpan.FromMinutes(5);
+        }).EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        var updated = _client.Updated.Single(config => config.Name == EventStream);
+        Assert.Equal(["other.>", EventSubject], updated.Subjects);
+        Assert.Equal(3, updated.NumReplicas);
+        Assert.Equal(TimeSpan.FromDays(7), updated.MaxAge);
+        Assert.Equal("Managed by operations.", updated.Description);
+        Assert.Equal(TimeSpan.FromMinutes(5), updated.DuplicateWindow);
+        Assert.Empty(_client.Created);
+    }
+
+    /// <summary>
+    /// With provisioning on, a stream whose subjects already cover the subject keeps them as they are.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningKeepsSubjectsThatAlreadyCaptureTheSubject()
+    {
+        AddBothStreams();
+        _client.Add(new StreamConfig(EventStream, [">"]));
+
+        await CreateProvisioner(options =>
+        {
+            options.ProvisionStreams = true;
+            options.DuplicateWindow = TimeSpan.FromMinutes(5);
+        }).EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        var updated = _client.Updated.Single(config => config.Name == EventStream);
+        Assert.Equal([">"], updated.Subjects);
+    }
+
+    /// <summary>
+    /// With provisioning on, a stream without subjects, which captures its own name, keeps capturing it when the
+    /// subject is added.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningKeepsTheImplicitSubjectOfAStreamWithoutSubjects()
+    {
+        AddBothStreams();
+        _client.Add(new StreamConfig(EventStream, []));
+
+        await CreateProvisioner(options => options.ProvisionStreams = true)
+            .EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        var updated = Assert.Single(_client.Updated);
+        Assert.Equal([EventStream, EventSubject], updated.Subjects);
+    }
+
+    /// <summary>
+    /// With provisioning on, streams that already have the settings and the subject aren't updated.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningDoesNotUpdateAStreamThatAlreadyMatches()
+    {
+        AddBothStreams();
+
+        await CreateProvisioner(options => options.ProvisionStreams = true)
+            .EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Empty(_client.Created);
+        Assert.Empty(_client.Updated);
+    }
+
+    /// <summary>
+    /// With provisioning on, an existing stream whose storage or retention differs stops the start: NATS can't
+    /// change either on an existing stream, so the provider doesn't try.
+    /// </summary>
+    /// <param name="storage">The storage of the existing stream.</param>
+    /// <param name="retention">The retention of the existing stream.</param>
+    /// <param name="setting">The setting the message names, with the actual and the expected value.</param>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Theory]
+    [InlineData(StreamConfigStorage.Memory, StreamConfigRetention.Limits, "the storage 'Memory', but the provider provisions 'File'")]
+    [InlineData(StreamConfigStorage.File, StreamConfigRetention.Workqueue, "the retention 'Workqueue', but the provider provisions 'Limits'")]
+    [InlineData(StreamConfigStorage.File, StreamConfigRetention.Interest, "the retention 'Interest', but the provider provisions 'Limits'")]
+    public async Task ProvisioningFailsWhenAnExistingStreamHasOtherStorageOrRetention(
+        StreamConfigStorage storage,
+        StreamConfigRetention retention,
+        string setting)
+    {
+        AddBothStreams();
+        _client.Add(new StreamConfig(EventStream, [EventSubject]) { Storage = storage, Retention = retention });
+
+        var exception = await Assert.ThrowsAsync<OrleansConfigurationException>(
+            () => CreateProvisioner(options => options.ProvisionStreams = true)
+                .EnsureStreamsAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            $"NATS stream provider '{ProviderName}': stream '{EventStream}' has {setting}, and NATS can't change it on an "
+            + "existing stream. Recreate the stream, or manage it yourself and turn ProvisionStreams off.",
+            exception.Message);
+        Assert.Empty(_client.Updated);
+    }
+
+    /// <summary>
+    /// With provisioning on, a stream that can't be created, for example because another stream already captures its
+    /// subjects, stops the start with a message that names the provider and the stream, and keeps the cause.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningNamesTheStreamWhenItCannotBeCreated()
+    {
+        var cause = new InvalidOperationException("Subjects overlap with an existing stream.");
+        _client.WriteException = cause;
+
+        var exception = await Assert.ThrowsAsync<OrleansConfigurationException>(
+            () => CreateProvisioner(options => options.ProvisionStreams = true)
+                .EnsureStreamsAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            $"NATS stream provider '{ProviderName}': stream '{EventStream}' can't be created: Subjects overlap with an existing stream.",
+            exception.Message);
+        Assert.Same(cause, exception.InnerException);
+    }
+
+    /// <summary>
+    /// With provisioning on, a stream that can't be updated stops the start with a message that names the provider and
+    /// the stream, and keeps the cause.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningNamesTheStreamWhenItCannotBeUpdated()
+    {
+        AddBothStreams();
+        _client.Add(new StreamConfig(EventStream, ["other.>"]));
+        var cause = new InvalidOperationException("Permissions violation.");
+        _client.WriteException = cause;
+
+        var exception = await Assert.ThrowsAsync<OrleansConfigurationException>(
+            () => CreateProvisioner(options => options.ProvisionStreams = true)
+                .EnsureStreamsAsync(TestContext.Current.CancellationToken));
+
+        Assert.Equal(
+            $"NATS stream provider '{ProviderName}': stream '{EventStream}' can't be updated: Permissions violation.",
+            exception.Message);
+        Assert.Same(cause, exception.InnerException);
+    }
+
+    /// <summary>
+    /// With provisioning on, every request, the writes included, is cancelled by the token of the start.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningPassesTheCancellationTokenToTheClient()
+    {
+        using var cancellation = new CancellationTokenSource();
+
+        await CreateProvisioner(options => options.ProvisionStreams = true).EnsureStreamsAsync(cancellation.Token);
+
+        Assert.Equal(4, _client.Tokens.Count);
+        Assert.All(_client.Tokens, token => Assert.Equal(cancellation.Token, token));
+    }
+
+    /// <summary>
+    /// With provisioning on, created and updated streams are logged, with the provider, the stream, and the subject.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task ProvisioningLogsCreatedAndUpdatedStreams()
+    {
+        _client.Add(new StreamConfig(DeadLetterStream, ["other.>"]));
+
+        await CreateProvisioner(options => options.ProvisionStreams = true)
+            .EnsureStreamsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Collection(
+            _logger.Entries,
+            entry =>
+            {
+                AssertStreamLogged(entry, EventStream, EventSubject);
+                Assert.Equal(23, entry.EventId.Id);
+            },
+            entry =>
+            {
+                AssertStreamLogged(entry, DeadLetterStream, DeadLetterSubject);
+                Assert.Equal(24, entry.EventId.Id);
+            });
+    }
+
+    private static void AssertProvisioned(StreamConfig config, string streamName, string subject, TimeSpan duplicateWindow)
+    {
+        Assert.Equal(streamName, config.Name);
+        Assert.Equal([subject], config.Subjects);
+        Assert.Equal(StreamConfigStorage.File, config.Storage);
+        Assert.Equal(StreamConfigRetention.Limits, config.Retention);
+        Assert.Equal(duplicateWindow, config.DuplicateWindow);
+    }
+
+    private static StreamConfig CreateStreamConfig(string streamName, string subject) =>
+        new(streamName, [subject])
+        {
+            Storage = StreamConfigStorage.File,
+            Retention = StreamConfigRetention.Limits,
+            DuplicateWindow = NatsStreamOptions.DefaultDuplicateWindow,
+        };
+
     private static void AssertStreamLogged(FakeLogger<NatsStreamProvisioner>.LogEntry entry, string streamName, string subject)
     {
         Assert.Equal(LogLevel.Information, entry.Level);
@@ -250,10 +513,13 @@ public sealed class NatsStreamProvisionerTests
         Assert.Equal(subject, entry.Properties["Subject"]);
     }
 
+    /// <summary>
+    /// Adds both streams as the provider would provision them with the default options.
+    /// </summary>
     private void AddBothStreams()
     {
-        _client.Add(new StreamConfig(EventStream, [EventSubject]));
-        _client.Add(new StreamConfig(DeadLetterStream, [DeadLetterSubject]));
+        _client.Add(CreateStreamConfig(EventStream, EventSubject));
+        _client.Add(CreateStreamConfig(DeadLetterStream, DeadLetterSubject));
     }
 
     private NatsStreamProvisioner CreateProvisioner(Action<NatsStreamOptions>? configure = null)

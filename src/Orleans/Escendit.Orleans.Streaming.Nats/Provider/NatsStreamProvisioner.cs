@@ -23,6 +23,14 @@ using NATS.Client.JetStream.Models;
 /// <c>*.&gt;</c>, and <c>&gt;</c> all capture <c>events.&gt;</c>. A stream is never created or changed.
 /// </para>
 /// <para>
+/// With <see cref="NatsStreamOptions.ProvisionStreams"/> on, a missing stream is created with the subject, file storage
+/// (<see cref="ProvisionedStorage"/>), limits retention (<see cref="ProvisionedRetention"/>), and
+/// <see cref="NatsStreamOptions.DuplicateWindow"/>. An existing stream is merged, not replaced: its other settings and
+/// subjects stay as an operator chose them, the subject is added if none of its subjects covers it, and the duplicate
+/// window is set. It's updated only if one of these changes. NATS can't change the storage or the retention of an
+/// existing stream, so a stream with others stops the start instead.
+/// </para>
+/// <para>
 /// The problems of both streams are collected, and reported together in one
 /// <see cref="OrleansConfigurationException"/>, one line per stream. A stream that can't be read at all, for example
 /// because the server is unreachable or the connection lacks the permission, stops at once.
@@ -30,6 +38,16 @@ using NATS.Client.JetStream.Models;
 /// </remarks>
 internal sealed class NatsStreamProvisioner
 {
+    /// <summary>
+    /// The storage of the streams the provider creates.
+    /// </summary>
+    internal const StreamConfigStorage ProvisionedStorage = StreamConfigStorage.File;
+
+    /// <summary>
+    /// The retention of the streams the provider creates.
+    /// </summary>
+    internal const StreamConfigRetention ProvisionedRetention = StreamConfigRetention.Limits;
+
     private readonly string _providerName;
     private readonly NatsStreamOptions _options;
     private readonly INatsJetStreamStreamClient _client;
@@ -86,6 +104,11 @@ internal sealed class NatsStreamProvisioner
         }
     }
 
+    private static string FormatImmutableSetting<T>(string setting, T actual, T expected)
+        where T : struct, Enum =>
+        $"has the {setting} '{actual}', but the provider provisions '{expected}', and NATS can't change it on an "
+        + $"existing stream. Recreate the stream, or manage it yourself and turn {nameof(NatsStreamOptions.ProvisionStreams)} off.";
+
     private static bool Captures(StreamConfig config, string streamName, string subject) =>
         GetSubjects(config, streamName).Any(filter => NatsSubjectFilter.Covers(filter, subject));
 
@@ -107,6 +130,13 @@ internal sealed class NatsStreamProvisioner
     private async Task<string?> EnsureStreamAsync(string streamName, string subject, CancellationToken cancellationToken)
     {
         var config = await GetStreamConfigAsync(streamName, cancellationToken);
+        return _options.ProvisionStreams
+            ? await ProvisionStreamAsync(streamName, subject, config, cancellationToken)
+            : VerifyStream(streamName, subject, config);
+    }
+
+    private string? VerifyStream(string streamName, string subject, StreamConfig? config)
+    {
         if (config is null)
         {
             return $"doesn't exist. Create it with the subject '{subject}', or set "
@@ -122,6 +152,67 @@ internal sealed class NatsStreamProvisioner
 
         _logger.StreamVerified(_providerName, streamName, subject);
         return null;
+    }
+
+    private async Task<string?> ProvisionStreamAsync(
+        string streamName,
+        string subject,
+        StreamConfig? config,
+        CancellationToken cancellationToken)
+    {
+        if (config is null)
+        {
+            var created = new StreamConfig(streamName, [subject])
+            {
+                Storage = ProvisionedStorage,
+                Retention = ProvisionedRetention,
+                DuplicateWindow = _options.DuplicateWindow,
+            };
+            await WriteAsync(streamName, "created", () => _client.CreateStreamAsync(created, cancellationToken));
+            _logger.StreamCreated(_providerName, streamName, subject);
+            return null;
+        }
+
+        if (config.Storage != ProvisionedStorage)
+        {
+            return FormatImmutableSetting("storage", config.Storage, ProvisionedStorage);
+        }
+
+        if (config.Retention != ProvisionedRetention)
+        {
+            return FormatImmutableSetting("retention", config.Retention, ProvisionedRetention);
+        }
+
+        var captures = Captures(config, streamName, subject);
+        if (captures && config.DuplicateWindow == _options.DuplicateWindow)
+        {
+            _logger.StreamVerified(_providerName, streamName, subject);
+            return null;
+        }
+
+        // Merge: keep every other setting and subject the operator chose.
+        var updated = config with
+        {
+            Subjects = captures ? config.Subjects : [.. GetSubjects(config, streamName), subject],
+            DuplicateWindow = _options.DuplicateWindow,
+        };
+        await WriteAsync(streamName, "updated", () => _client.UpdateStreamAsync(updated, cancellationToken));
+        _logger.StreamUpdated(_providerName, streamName, subject);
+        return null;
+    }
+
+    private async Task WriteAsync(string streamName, string action, Func<ValueTask> write)
+    {
+        try
+        {
+            await write();
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            throw new OrleansConfigurationException(
+                FormatFailure(streamName, $"can't be {action}: {exception.Message}"),
+                exception);
+        }
     }
 
     private async Task<StreamConfig?> GetStreamConfigAsync(string streamName, CancellationToken cancellationToken)

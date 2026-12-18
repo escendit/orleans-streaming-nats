@@ -106,6 +106,26 @@ internal sealed class NatsTestCluster : IAsyncDisposable
             await NatsTestStream.CreateAsync(new NatsJSContext(connection), names, cancellationToken);
         }
 
+        return await DeployAsync(nats, names, cancellationToken, silos, configure);
+    }
+
+    /// <summary>
+    /// Starts a cluster with the given names, without creating the streams first: the provider verifies or
+    /// provisions them.
+    /// </summary>
+    /// <param name="nats">The NATS server.</param>
+    /// <param name="names">The names of the test.</param>
+    /// <param name="cancellationToken">Cancels the start.</param>
+    /// <param name="silos">The number of silos.</param>
+    /// <param name="configure">Configures the provider's options further.</param>
+    /// <returns>The started cluster.</returns>
+    public static async Task<NatsTestCluster> DeployAsync(
+        NatsContainerFixture nats,
+        NatsTestNames names,
+        CancellationToken cancellationToken,
+        short silos = 1,
+        Action<NatsStreamOptions>? configure = null)
+    {
         var received = new ReceivedEvents();
         var cluster = CreateBuilder(nats, names, received, silos, configure).Build();
         try

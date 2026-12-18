@@ -48,6 +48,13 @@ internal sealed class FakeNatsJetStreamStreamClient : INatsJetStreamStreamClient
     public Exception? Exception { get; set; }
 
     /// <summary>
+    /// Gets or sets the exception every create and update throws, or <see langword="null"/> for none. Reads still
+    /// succeed.
+    /// </summary>
+    /// <value>The exception.</value>
+    public Exception? WriteException { get; set; }
+
+    /// <summary>
     /// Adds a stream, as if an operator had created it.
     /// </summary>
     /// <param name="config">The configuration of the stream.</param>
@@ -69,7 +76,7 @@ internal sealed class FakeNatsJetStreamStreamClient : INatsJetStreamStreamClient
     /// <inheritdoc />
     public ValueTask CreateStreamAsync(StreamConfig config, CancellationToken cancellationToken)
     {
-        Record(cancellationToken);
+        RecordWrite(cancellationToken);
         if (_streams.ContainsKey(config.Name!))
         {
             throw new InvalidOperationException($"Stream '{config.Name}' already exists.");
@@ -83,7 +90,7 @@ internal sealed class FakeNatsJetStreamStreamClient : INatsJetStreamStreamClient
     /// <inheritdoc />
     public ValueTask UpdateStreamAsync(StreamConfig config, CancellationToken cancellationToken)
     {
-        Record(cancellationToken);
+        RecordWrite(cancellationToken);
         if (!_streams.ContainsKey(config.Name!))
         {
             throw new InvalidOperationException($"Stream '{config.Name}' doesn't exist.");
@@ -92,6 +99,15 @@ internal sealed class FakeNatsJetStreamStreamClient : INatsJetStreamStreamClient
         _updated.Add(config);
         _streams[config.Name!] = config;
         return ValueTask.CompletedTask;
+    }
+
+    private void RecordWrite(CancellationToken cancellationToken)
+    {
+        Record(cancellationToken);
+        if (WriteException is not null)
+        {
+            throw WriteException;
+        }
     }
 
     private void Record(CancellationToken cancellationToken)

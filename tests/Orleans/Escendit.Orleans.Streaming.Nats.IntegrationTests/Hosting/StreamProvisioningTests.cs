@@ -3,10 +3,12 @@
 
 namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.Hosting;
 
+using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
 using global::Orleans.Runtime;
 using global::Orleans.TestingHost;
 using NATS.Client.JetStream;
+using NATS.Client.JetStream.Models;
 using Xunit;
 
 /// <summary>
@@ -15,6 +17,8 @@ using Xunit;
 public sealed class StreamProvisioningTests
 {
     private const int Timeout = 60_000;
+
+    private static readonly TimeSpan ProvisionedDuplicateWindow = TimeSpan.FromMinutes(5);
 
     private readonly NatsContainerFixture _nats;
 
@@ -75,6 +79,123 @@ public sealed class StreamProvisioningTests
         await CreateStreamAsync(names.DeadLetterStream, names.DeadLetterSubjectPrefix, cancellationToken);
 
         await AssertSiloDoesNotStartAsync(names, names.Stream, $"{names.SubjectPrefix}.>", cancellationToken);
+    }
+
+    /// <summary>
+    /// With <c>ProvisionStreams</c> on, a silo creates both streams: on file storage, with limits retention, the
+    /// configured duplicate window, and the provider's subjects.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task SiloCreatesBothStreamsWhenProvisioningIsOn()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+
+        await using (await NatsTestCluster.DeployAsync(_nats, names, cancellationToken, configure: Provision))
+        {
+        }
+
+        await using var connection = _nats.Connect();
+        var jetStream = new NatsJSContext(connection);
+        AssertProvisioned(await GetConfigAsync(jetStream, names.Stream, cancellationToken), $"{names.SubjectPrefix}.>");
+        AssertProvisioned(
+            await GetConfigAsync(jetStream, names.DeadLetterStream, cancellationToken),
+            $"{names.DeadLetterSubjectPrefix}.>");
+    }
+
+    /// <summary>
+    /// With <c>ProvisionStreams</c> on, a silo keeps the settings and the other subjects of an existing stream, adds
+    /// its subject, and sets the duplicate window.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task SiloKeepsTheSettingsOfAnExistingStreamWhenProvisioningIsOn()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+        var otherSubject = $"x{names.SubjectPrefix}.>";
+        await using var connection = _nats.Connect();
+        var jetStream = new NatsJSContext(connection);
+        await jetStream.CreateStreamAsync(
+            new StreamConfig(names.Stream, [otherSubject])
+            {
+                Storage = StreamConfigStorage.File,
+                MaxAge = TimeSpan.FromHours(1),
+                DuplicateWindow = TimeSpan.FromMinutes(1),
+            },
+            cancellationToken);
+
+        await using (await NatsTestCluster.DeployAsync(_nats, names, cancellationToken, configure: Provision))
+        {
+        }
+
+        var config = await GetConfigAsync(jetStream, names.Stream, cancellationToken);
+        Assert.Equal([otherSubject, $"{names.SubjectPrefix}.>"], config.Subjects);
+        Assert.Equal(TimeSpan.FromHours(1), config.MaxAge);
+        Assert.Equal(ProvisionedDuplicateWindow, config.DuplicateWindow);
+    }
+
+    /// <summary>
+    /// A silo that restarts with <c>ProvisionStreams</c> on reuses the streams and the durable consumers it
+    /// provisioned before, and delivers events again.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task RestartedSiloReusesProvisionedStreamsAndConsumers()
+    {
+        const int partitionCount = 4;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var names = NatsTestNames.ForCurrentTest();
+        Action<NatsStreamOptions> configure = options =>
+        {
+            Provision(options);
+            options.PartitionCount = partitionCount;
+        };
+        await using (await NatsTestCluster.DeployAsync(_nats, names, cancellationToken, configure: configure))
+        {
+        }
+
+        await using var restarted = await NatsTestCluster.DeployAsync(_nats, names, cancellationToken, configure: configure);
+        var published = TestEvent.Placed("evt-0001", "order-1");
+        var consumer = await restarted.SubscribeAsync(published.StreamNamespace, published.StreamKey);
+        await restarted.Producer.PublishAsync([published]);
+
+        var received = Assert.Single(await restarted.WaitForAsync(consumer, 1, cancellationToken));
+        Assert.Equal(published.Id, received.CloudEvent.Id);
+        await using var connection = _nats.Connect();
+        var consumers = new List<string>();
+        await foreach (var name in new NatsJSContext(connection).ListConsumerNamesAsync(names.Stream, cancellationToken))
+        {
+            consumers.Add(name);
+        }
+
+        Assert.Equal(
+            Enumerable.Range(0, partitionCount).Select(partition => $"{names.Provider}-{partition}").Order(StringComparer.Ordinal),
+            consumers.Order(StringComparer.Ordinal));
+    }
+
+    private static void Provision(NatsStreamOptions options)
+    {
+        options.ProvisionStreams = true;
+        options.DuplicateWindow = ProvisionedDuplicateWindow;
+    }
+
+    private static void AssertProvisioned(StreamConfig config, string subject)
+    {
+        Assert.Equal([subject], config.Subjects);
+        Assert.Equal(StreamConfigStorage.File, config.Storage);
+        Assert.Equal(StreamConfigRetention.Limits, config.Retention);
+        Assert.Equal(ProvisionedDuplicateWindow, config.DuplicateWindow);
+    }
+
+    private static async Task<StreamConfig> GetConfigAsync(
+        INatsJSContext jetStream,
+        string streamName,
+        CancellationToken cancellationToken)
+    {
+        var stream = await jetStream.GetStreamAsync(streamName, cancellationToken: cancellationToken);
+        return stream.Info.Config;
     }
 
     /// <summary>
