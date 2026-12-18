@@ -20,7 +20,9 @@ using NATS.Client.JetStream.Models;
 /// <remarks>
 /// <para>
 /// <see cref="Initialize(TimeSpan, CancellationToken)"/> creates or updates the durable consumer
-/// (<see cref="NatsConsumerConfigFactory"/>) and binds to it. Each <see cref="GetQueueMessagesAsync(int,
+/// (<see cref="NatsConsumerConfigFactory"/>) and binds to it. Orleans calls it only once, so if it fails, the next
+/// <see cref="GetQueueMessagesAsync(int, CancellationToken)"/> binds instead, and throws while binding fails, so the
+/// pulling agent logs the failure and tries again. Each <see cref="GetQueueMessagesAsync(int,
 /// CancellationToken)"/> first sends in-progress acks (<c>+WPI</c>) for the pending messages that have reached half
 /// their ack wait, and then fetches the available messages without waiting, at most
 /// <see cref="NatsStreamOptions.FetchBatchSize"/>. Every message is decoded (<see cref="NatsCloudEventFormatter"/>),
@@ -133,11 +135,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             timeoutSource.Token,
             _shutdown.Token);
 
-        var consumer = await _consumerClient.CreateOrUpdateConsumerAsync(_streamName, _consumerConfig, linked.Token);
-
-        _consumer = consumer;
-        _watermark = consumer.LastDeliveredStreamSequence;
-        _redeliveryIndex = 0;
+        await BindAsync(linked.Token);
     }
 
     /// <inheritdoc />
@@ -147,9 +145,29 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// <inheritdoc />
     public async Task<IList<IBatchContainer>> GetQueueMessagesAsync(int maxCount, CancellationToken cancellationToken)
     {
-        if (_stopped || _consumer is not { } consumer)
+        if (_stopped)
         {
             return [];
+        }
+
+        if (_consumer is not { } consumer)
+        {
+            // Orleans calls Initialize only once: a receiver whose Initialize failed binds here. A failure propagates,
+            // so the pulling agent logs it and tries again.
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
+            try
+            {
+                consumer = await BindAsync(linked.Token);
+            }
+            catch (OperationCanceledException) when (_stopped)
+            {
+                return [];
+            }
+
+            if (_stopped)
+            {
+                return [];
+            }
         }
 
         await SendInProgressAcksAsync(cancellationToken);
@@ -255,6 +273,20 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// it; the receiver can't be initialized again afterwards.
     /// </summary>
     public void Dispose() => _shutdown.Dispose();
+
+    /// <summary>
+    /// Creates or updates the durable consumer, binds to it, and starts the watermark at its last delivered stream
+    /// sequence.
+    /// </summary>
+    private async Task<INatsPartitionConsumer> BindAsync(CancellationToken cancellationToken)
+    {
+        var consumer = await _consumerClient.CreateOrUpdateConsumerAsync(_streamName, _consumerConfig, cancellationToken);
+
+        _consumer = consumer;
+        _watermark = consumer.LastDeliveredStreamSequence;
+        _redeliveryIndex = 0;
+        return consumer;
+    }
 
     private NatsBatchContainer? ToContainer(NatsReceivedMessage message)
     {

@@ -628,6 +628,79 @@ public class NatsQueueAdapterReceiverTests
         Assert.Equal(1, acknowledger.Acks);
     }
 
+    /// <summary>
+    /// When <see cref="IQueueAdapterReceiver.Initialize(TimeSpan)"/> fails, the next fetch binds the consumer and
+    /// fetches: Orleans calls <c>Initialize</c> only once, and expects the receiver to recover on its own.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task FetchBindsConsumerAfterFailedInitialize()
+    {
+        using var receiver = CreateReceiver();
+        _client.FailingCreates = 1;
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => receiver.Initialize(InitializeTimeout, TestContext.Current.CancellationToken));
+        Consumer.Enqueue(BinaryMessage(1));
+
+        var containers = await FetchAsync(receiver);
+
+        Assert.Single(containers);
+        Assert.Equal(2, _client.Created.Count);
+    }
+
+    /// <summary>
+    /// While the consumer can't be bound, a fetch throws the binding failure, so Orleans logs it and retries, and
+    /// fetches nothing.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task FetchThrowsWhileConsumerCannotBeBound()
+    {
+        using var receiver = CreateReceiver();
+        _client.FailingCreates = 2;
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => receiver.Initialize(InitializeTimeout, TestContext.Current.CancellationToken));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => FetchAsync(receiver));
+
+        Assert.Empty(Consumer.Fetches);
+    }
+
+    /// <summary>
+    /// A receiver that is bound doesn't create its consumer again on a fetch.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task FetchDoesNotBindAgainWhenBound()
+    {
+        using var receiver = await CreateInitializedReceiverAsync();
+
+        await FetchAsync(receiver);
+        await FetchAsync(receiver);
+
+        Assert.Single(_client.Created);
+    }
+
+    /// <summary>
+    /// After <see cref="IQueueAdapterReceiver.Shutdown(TimeSpan)"/>, a receiver whose <c>Initialize</c> failed
+    /// doesn't try to bind on a fetch.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task FetchAfterShutdownDoesNotBind()
+    {
+        using var receiver = CreateReceiver();
+        _client.FailingCreates = 1;
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => receiver.Initialize(InitializeTimeout, TestContext.Current.CancellationToken));
+        await receiver.Shutdown(InitializeTimeout, TestContext.Current.CancellationToken);
+
+        var containers = await FetchAsync(receiver);
+
+        Assert.Empty(containers);
+        Assert.Single(_client.Created);
+    }
+
     private static NatsStreamOptions NoBackOff(TimeSpan ackWait) => new() { BackOff = [], AckWait = ackWait };
 
     private static CloudEvent CreateEvent(ulong sequence, string type = PlacedType)

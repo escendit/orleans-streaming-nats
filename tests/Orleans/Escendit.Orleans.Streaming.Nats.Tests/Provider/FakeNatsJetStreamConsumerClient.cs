@@ -8,7 +8,7 @@ using NATS.Client.JetStream.Models;
 
 /// <summary>
 /// An in-memory <see cref="INatsJetStreamConsumerClient"/>: records every consumer it creates, and binds them all to
-/// <see cref="Consumer"/>.
+/// <see cref="Consumer"/>, unless it is told to fail the next creates.
 /// </summary>
 internal sealed class FakeNatsJetStreamConsumerClient : INatsJetStreamConsumerClient
 {
@@ -26,6 +26,18 @@ internal sealed class FakeNatsJetStreamConsumerClient : INatsJetStreamConsumerCl
     /// <value>The consumer.</value>
     public FakeNatsPartitionConsumer Consumer { get; } = new();
 
+    /// <summary>
+    /// Gets or sets the number of the next creates that fail with <see cref="Exception"/>.
+    /// </summary>
+    /// <value>The number of failing creates; 0 for none.</value>
+    public int FailingCreates { get; set; }
+
+    /// <summary>
+    /// Gets or sets the exception a failing create throws.
+    /// </summary>
+    /// <value>The exception.</value>
+    public Exception Exception { get; set; } = new InvalidOperationException("The consumer can't be created.");
+
     /// <inheritdoc />
     public ValueTask<INatsPartitionConsumer> CreateOrUpdateConsumerAsync(
         string streamName,
@@ -33,6 +45,12 @@ internal sealed class FakeNatsJetStreamConsumerClient : INatsJetStreamConsumerCl
         CancellationToken cancellationToken)
     {
         _created.Add(new(streamName, config));
+        if (FailingCreates > 0)
+        {
+            FailingCreates--;
+            return ValueTask.FromException<INatsPartitionConsumer>(Exception);
+        }
+
         return ValueTask.FromResult<INatsPartitionConsumer>(Consumer);
     }
 
