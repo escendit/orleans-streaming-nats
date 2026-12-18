@@ -61,10 +61,47 @@ internal static class NatsTestStream
     /// <param name="names">The names of the test.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The state.</returns>
-    public static async Task<StreamState> GetStateAsync(INatsJSContext jetStream, NatsTestNames names, CancellationToken cancellationToken)
+    public static Task<StreamState> GetStateAsync(INatsJSContext jetStream, NatsTestNames names, CancellationToken cancellationToken)
     {
-        var stream = await jetStream.GetStreamAsync(names.Stream, cancellationToken: cancellationToken);
+        ArgumentNullException.ThrowIfNull(names);
+
+        return GetStateAsync(jetStream, names.Stream, cancellationToken);
+    }
+
+    /// <summary>
+    /// Gets the state of a stream.
+    /// </summary>
+    /// <param name="jetStream">The JetStream context.</param>
+    /// <param name="streamName">The stream name.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>The state.</returns>
+    public static async Task<StreamState> GetStateAsync(INatsJSContext jetStream, string streamName, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(jetStream);
+
+        var stream = await jetStream.GetStreamAsync(streamName, cancellationToken: cancellationToken);
         return stream.Info.State;
+    }
+
+    /// <summary>
+    /// Gets the state of a durable consumer of the stream of a test.
+    /// </summary>
+    /// <param name="jetStream">The JetStream context.</param>
+    /// <param name="names">The names of the test.</param>
+    /// <param name="consumerName">The consumer name, for example <c>{Provider}-0</c>.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>The consumer state.</returns>
+    public static async Task<ConsumerInfo> GetConsumerInfoAsync(
+        INatsJSContext jetStream,
+        NatsTestNames names,
+        string consumerName,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(jetStream);
+        ArgumentNullException.ThrowIfNull(names);
+
+        var consumer = await jetStream.GetConsumerAsync(names.Stream, consumerName, cancellationToken);
+        return consumer.Info;
     }
 
     /// <summary>
@@ -75,13 +112,35 @@ internal static class NatsTestStream
     /// <param name="count">The number of messages to read. The stream must hold at least that many.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>The messages.</returns>
-    public static async Task<IReadOnlyList<INatsJSMsg<byte[]>>> ReadAsync(
+    public static Task<IReadOnlyList<INatsJSMsg<byte[]>>> ReadAsync(
         INatsJSContext jetStream,
         NatsTestNames names,
         int count,
         CancellationToken cancellationToken)
     {
-        var consumer = await jetStream.CreateOrderedConsumerAsync(names.Stream, cancellationToken: cancellationToken);
+        ArgumentNullException.ThrowIfNull(names);
+
+        return ReadAsync(jetStream, names.Stream, count, cancellationToken);
+    }
+
+    /// <summary>
+    /// Reads the first messages of a stream, in stream order, with an ordered consumer. It waits until the stream holds
+    /// that many, so it also signals when a message arrives, for example in the dead-letter stream.
+    /// </summary>
+    /// <param name="jetStream">The JetStream context.</param>
+    /// <param name="streamName">The stream name.</param>
+    /// <param name="count">The number of messages to read.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>The messages.</returns>
+    public static async Task<IReadOnlyList<INatsJSMsg<byte[]>>> ReadAsync(
+        INatsJSContext jetStream,
+        string streamName,
+        int count,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(jetStream);
+
+        var consumer = await jetStream.CreateOrderedConsumerAsync(streamName, cancellationToken: cancellationToken);
         var messages = new List<INatsJSMsg<byte[]>>(count);
         await foreach (var message in consumer.ConsumeAsync<byte[]>(cancellationToken: cancellationToken))
         {

@@ -56,13 +56,15 @@ internal sealed class NatsTestCluster : IAsyncDisposable
     /// <param name="received">Records the events the consumer grains receive.</param>
     /// <param name="silos">The number of silos.</param>
     /// <param name="configure">Configures the provider's options further.</param>
+    /// <param name="configureSilo">Configures each silo further, for example the provider's pulling agent.</param>
     /// <returns>The builder.</returns>
     public static InProcessTestClusterBuilder CreateBuilder(
         NatsContainerFixture nats,
         NatsTestNames names,
         ReceivedEvents received,
         short silos = 1,
-        Action<NatsStreamOptions>? configure = null)
+        Action<NatsStreamOptions>? configure = null,
+        Action<ISiloBuilder>? configureSilo = null)
     {
         var url = nats.ConnectionString;
         var builder = new InProcessTestClusterBuilder(silos);
@@ -79,6 +81,7 @@ internal sealed class NatsTestCluster : IAsyncDisposable
                 options.DeadLetterSubjectPrefix = names.DeadLetterSubjectPrefix;
                 configure?.Invoke(options);
             });
+            configureSilo?.Invoke(silo);
         });
 
         return builder;
@@ -91,12 +94,14 @@ internal sealed class NatsTestCluster : IAsyncDisposable
     /// <param name="cancellationToken">Cancels the start.</param>
     /// <param name="silos">The number of silos.</param>
     /// <param name="configure">Configures the provider's options further.</param>
+    /// <param name="configureSilo">Configures each silo further, for example the provider's pulling agent.</param>
     /// <returns>The started cluster.</returns>
     public static async Task<NatsTestCluster> StartAsync(
         NatsContainerFixture nats,
         CancellationToken cancellationToken,
         short silos = 1,
-        Action<NatsStreamOptions>? configure = null)
+        Action<NatsStreamOptions>? configure = null,
+        Action<ISiloBuilder>? configureSilo = null)
     {
         ArgumentNullException.ThrowIfNull(nats);
 
@@ -106,7 +111,7 @@ internal sealed class NatsTestCluster : IAsyncDisposable
             await NatsTestStream.CreateAsync(new NatsJSContext(connection), names, cancellationToken);
         }
 
-        return await DeployAsync(nats, names, cancellationToken, silos, configure);
+        return await DeployAsync(nats, names, cancellationToken, silos, configure, configureSilo);
     }
 
     /// <summary>
@@ -118,16 +123,21 @@ internal sealed class NatsTestCluster : IAsyncDisposable
     /// <param name="cancellationToken">Cancels the start.</param>
     /// <param name="silos">The number of silos.</param>
     /// <param name="configure">Configures the provider's options further.</param>
+    /// <param name="configureSilo">Configures each silo further, for example the provider's pulling agent.</param>
+    /// <param name="received">Records the events the consumer grains receive. A cluster that replaces a stopped one
+    /// can share the stopped one's record; by default, the cluster gets its own.</param>
     /// <returns>The started cluster.</returns>
     public static async Task<NatsTestCluster> DeployAsync(
         NatsContainerFixture nats,
         NatsTestNames names,
         CancellationToken cancellationToken,
         short silos = 1,
-        Action<NatsStreamOptions>? configure = null)
+        Action<NatsStreamOptions>? configure = null,
+        Action<ISiloBuilder>? configureSilo = null,
+        ReceivedEvents? received = null)
     {
-        var received = new ReceivedEvents();
-        var cluster = CreateBuilder(nats, names, received, silos, configure).Build();
+        received ??= new ReceivedEvents();
+        var cluster = CreateBuilder(nats, names, received, silos, configure, configureSilo).Build();
         try
         {
             await cluster.DeployAsync(cancellationToken);
