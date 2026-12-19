@@ -17,6 +17,7 @@ readonly VERSION="10.4.2"
 readonly REVISION_VERSION="10.4.2.1"
 readonly TAG="v10.4.2"
 readonly RC_SUFFIX="rc.1"
+readonly RC_VERSION="$VERSION-$RC_SUFFIX"
 readonly CMD_TAG="tag"
 readonly CMD_UNPUBLISHED="unpublished"
 readonly CMD_ON_MAIN="on-main"
@@ -216,7 +217,7 @@ given_no_package_on_nuget_when_checking_unpublished_then_succeeds() {
 }
 
 given_version_not_in_index_when_checking_unpublished_then_succeeds() {
-  run_check "$(index_of "10.4.1" "10.4.2-rc.1")" "$CMD_UNPUBLISHED" "$VERSION"
+  run_check "$(index_of "10.4.1" "$RC_VERSION")" "$CMD_UNPUBLISHED" "$VERSION"
   expect_success
 }
 
@@ -232,7 +233,7 @@ given_version_in_index_when_checking_unpublished_then_fails() {
 }
 
 given_version_in_index_with_different_case_when_checking_unpublished_then_fails() {
-  run_check "$(index_of "10.4.2-rc.1")" "$CMD_UNPUBLISHED" "10.4.2-RC.1"
+  run_check "$(index_of "$RC_VERSION")" "$CMD_UNPUBLISHED" "10.4.2-RC.1"
   expect_failure
   expect_error "already on nuget.org"
 }
@@ -244,15 +245,15 @@ given_trailing_zero_revision_in_index_when_checking_unpublished_then_fails() {
 }
 
 given_trailing_zero_revision_of_prerelease_when_checking_unpublished_then_fails() {
-  run_check "$(index_of "10.4.2-rc.1")" "$CMD_UNPUBLISHED" "10.4.2.0-rc.1"
+  run_check "$(index_of "$RC_VERSION")" "$CMD_UNPUBLISHED" "10.4.2.0-rc.1"
   expect_failure
   expect_error "already on nuget.org"
 }
 
 given_prerelease_in_index_when_checking_unpublished_then_fails() {
-  run_check "$(index_of "10.4.2-rc.1")" "$CMD_UNPUBLISHED" "10.4.2-rc.1"
+  run_check "$(index_of "$RC_VERSION")" "$CMD_UNPUBLISHED" "$RC_VERSION"
   expect_failure
-  expect_error "10.4.2-rc.1"
+  expect_error "$RC_VERSION"
 }
 
 given_malformed_index_when_checking_unpublished_then_fails() {
