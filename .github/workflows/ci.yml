@@ -77,6 +77,10 @@ jobs:
       - name: Package version tests
         run: scripts/tests/package-version.test.sh
 
+      # The tag, version, and draft checks of the release workflows (release.yml, release-drafter.yml).
+      - name: Release check tests
+        run: scripts/tests/release-check.test.sh
+
       - name: Restore
         run: dotnet restore --locked-mode
 

@@ -65,9 +65,9 @@
   </PropertyGroup>
 
   <!--
-    Versioning: $(OrleansVersion), with .$(PackageRevision) appended for a re-release. A revision applies only while
-    $(OrleansVersion) is still $(PackageRevisionOrleansVersion), the Orleans version it was cut for, so the next Orleans
-    bump (Renovate's or anyone's) drops it without anyone clearing it.
+    Versioning: $(OrleansVersion), with .$(PackageRevision) appended for a re-release, and -$(VersionSuffix) for a
+    prerelease. A revision applies only while $(OrleansVersion) is still $(PackageRevisionOrleansVersion), the Orleans
+    version it was cut for, so the next Orleans bump (Renovate's or anyone's) drops it without anyone clearing it.
   -->
   <PropertyGroup>
     <!--
@@ -79,6 +79,12 @@
     <PackageRevisionOrleansVersion></PackageRevisionOrleansVersion>
     <Version>$(OrleansVersion)</Version>
     <Version Condition="'$(PackageRevision)' != '' and '$(PackageRevisionOrleansVersion)' == '$(OrleansVersion)'">$(OrleansVersion).$(PackageRevision)</Version>
+    <!--
+      Prerelease suffix (rc.N) for a prerelease package. Never committed: release.yml takes it from the release tag and
+      passes -p:VersionSuffix, so main always builds a stable version. Setting Version explicitly makes the SDK ignore
+      VersionSuffix, so it's appended here. The version-suffix option of dotnet pack and dotnet build sets it too.
+    -->
+    <Version Condition="'$(VersionSuffix)' != ''">$(Version)-$(VersionSuffix)</Version>
   </PropertyGroup>
   <Target Name="ValidatePackageRevision" BeforeTargets="Build;Pack">
     <Error Condition="'$(PackageRevision)' != '' and '$(PackageRevisionOrleansVersion)' == ''"

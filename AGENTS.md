@@ -99,6 +99,21 @@ The package version tests (see [Build configuration](#build-configuration)) need
 scripts/tests/package-version.test.sh
 ```
 
+The release checks (see [Releasing](#releasing)) need `bash`, `git`, and `jq`, and no network:
+
+```sh
+scripts/tests/release-check.test.sh
+```
+
+The release SBOM is generated with the CycloneDX tool pinned in `.config/dotnet-tools.json`, after a restore. To
+generate it locally, write it outside the repository:
+
+```sh
+dotnet tool restore
+dotnet tool run dotnet-CycloneDX -- src/Orleans/Escendit.Orleans.Streaming.Nats/Escendit.Orleans.Streaming.Nats.csproj \
+  --output "$(mktemp -d)" --output-format Json --disable-package-restore
+```
+
 The AsyncAPI document is validated with the pinned `asyncapi/cli` image, the same way as in CI (Docker or Podman, no
 network; the image is the `ASYNCAPI_CLI_IMAGE` in `.github/workflows/asyncapi.yml`):
 
@@ -149,7 +164,10 @@ dotnet run --no-cache .agents/skills/find-untested-sources/scripts/Find-Untested
   - The revision applies only while `OrleansVersion` equals `PackageRevisionOrleansVersion`. So the next Orleans bump
     resets the package version to the Orleans version, and nobody has to clear the revision.
   - Both properties stay in `Directory.Build.props`, never in `Directory.Packages.props` (see above).
-    `scripts/tests/package-version.test.sh` checks all of this.
+  - A prerelease appends `-$(VersionSuffix)`: `10.4.2-rc.1`, or `10.4.2.1-rc.1` for a revision. `VersionSuffix` is
+    never committed, so `main` always builds a stable version: the release workflow takes it from the release tag
+    (see [Releasing](#releasing)). Only `rc.N` is released.
+  - `scripts/tests/package-version.test.sh` checks all of this.
 - `renovate.json`: per-repository override of the organization Renovate preset, which it extends. Every
   `Microsoft.Orleans.*` package and `OrleansVersion` move in one `orleans` PR. Orleans majors and prereleases are
   never auto-merged.
@@ -477,7 +495,7 @@ from Microsoft's [`dotnet-msbuild`](https://github.com/dotnet/skills/tree/main/p
 - **Build, test, pack**:
   1. Guard: fails if a `Microsoft.Orleans.*` `PackageVersion` doesn't use `$(OrleansVersion)`, or if a project sets
      `Version`/`VersionOverride` on a `Microsoft.Orleans.*` `PackageReference`. Then the package version tests
-     (`scripts/tests/package-version.test.sh`).
+     (`scripts/tests/package-version.test.sh`) and the release check tests (`scripts/tests/release-check.test.sh`).
   2. `dotnet restore --locked-mode`, then build Release.
   3. Unit tests, then integration tests (these use Docker on `ubuntu-latest`).
   4. `dotnet pack`.
@@ -566,6 +584,32 @@ Notes:
   coverage, and a scanner run fails while it's on.
 - The analysis builds the solution a second time, so the main build job never gets `id-token: write`.
 
+`.github/workflows/release-drafter.yml` runs on pushes to `main` and on manual dispatch (from `main` only). Its
+**Update release drafts** job (`contents: write` for the drafts, `pull-requests: read` for the PR titles) keeps a
+stable and a prerelease draft up to date with [Release Drafter](https://github.com/release-drafter/release-drafter).
+It never publishes. `.github/release-drafter.yml` sorts the changes by their Conventional Commit PR title.
+
+`.github/workflows/release.yml` runs only when a GitHub release is published, never on a push or a pull request. Its
+jobs run in order, and each one has only the permissions it needs:
+
+1. **Verify release** (`contents: read`): the tag is on `main`; it's `v$(PackageVersion)`, or
+   `v$(PackageVersion)-rc.N` for a release marked as a pre-release; and the version isn't on nuget.org yet.
+2. **Build, test, pack** (`id-token: write` and `attestations: write`, for the attestations): a locked restore, a
+   Release build, the unit and integration tests, `dotnet pack`, a CycloneDX JSON SBOM, a build provenance
+   attestation for the packages and the SBOM (`actions/attest-build-provenance`), and an SBOM attestation for the
+   package (`actions/attest`).
+3. **Attach to release** (`contents: write`): uploads the SBOM, the `.nupkg`, and the `.snupkg` to the release.
+4. **Publish to nuget.org** (`id-token: write`, environment `nuget`): `NuGet/login` exchanges the GitHub OIDC token
+   for a short-lived nuget.org API key, and `dotnet nuget push` publishes the package and its symbols.
+
+Notes:
+
+- **Trusted publishing:** no NuGet API key is stored anywhere. The nuget.org trusted publishing policy names the
+  repository, the workflow file `release.yml`, and the environment `nuget`, so renaming either one breaks
+  publishing. `NUGET_USER` is a repository variable (the nuget.org profile that owns the package), not a secret.
+- The decisions of both workflows are in `scripts/release-check.sh`, so CI tests them without a release.
+- Neither workflow is a merge check.
+
 Which of these checks block a merge is listed in [Gate status](#gate-status).
 
 Workflow rules:
@@ -578,6 +622,36 @@ Workflow rules:
   update an image, update the tag and the digest together.
 - Pin .NET tools to an exact version in the local tool manifest (`.config/dotnet-tools.json`), and install them with
   `dotnet tool restore`.
+
+## Releasing
+
+Every release is published by hand from a draft. Nothing publishes automatically.
+
+1. Release Drafter keeps two drafts on the releases page: the next stable release (`v10.4.2`) and the next
+   prerelease (`v10.4.2-rc.1`, marked as a pre-release). Their notes list the merged PRs by Conventional Commit type.
+   Label a PR `skip-changelog` to leave it out.
+2. Review a draft and publish it. Keep the pre-release flag as the draft has it: `release.yml` fails when the flag and
+   the `-rc.N` suffix of the tag disagree.
+3. `release.yml` verifies, builds, tests, packs, attests, attaches the SBOM and the packages to the release, and
+   pushes to nuget.org.
+
+The version is always the package version (see [Build configuration](#build-configuration)), never a SemVer bump:
+
+- Once the version on `main` is released, the drafts propose the next revision (`v10.4.2.1`, `v10.4.2.1-rc.1`) with a
+  note. To publish them, first merge a `build(version)` PR that sets `PackageRevision` and
+  `PackageRevisionOrleansVersion` in `Directory.Build.props`. The next Orleans update moves the drafts to the new
+  Orleans version instead, and drops the revision by itself.
+- A prerelease is numbered after the highest published `rc` of its version: `rc.1`, `rc.2`, and so on.
+- If a release is published before `main` builds its version, `release.yml` fails in **Verify release** and nothing
+  is pushed. Delete the release and its tag, merge the PR, and publish the draft again.
+- A failed **Publish to nuget.org** can be re-run: the build, the attestations, and the release assets don't change.
+
+To verify a package, download it from the release assets (nuget.org re-signs the package it serves, which changes its
+digest):
+
+```sh
+gh attestation verify Escendit.Orleans.Streaming.Nats.<version>.nupkg --repo escendit/orleans-streaming-nats
+```
 
 ## Security
 

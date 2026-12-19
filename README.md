@@ -470,6 +470,15 @@ stream split the events between them instead of each getting all of them.
 
 - **The package version is the Orleans version** it's built against: Orleans `10.4.2` → package `10.4.2`.
 - **Our own fixes** add a fourth segment: `10.4.2.1`, `10.4.2.2`, and so on, until the next Orleans version.
+- **Prereleases** are release candidates of the next version, against stable Orleans: `10.4.2-rc.1`, or
+  `10.4.2.1-rc.1`. nuget.org lists them as prerelease packages.
+- **Every release** on the [releases page](https://github.com/escendit/orleans-streaming-nats/releases) has the
+  package, its symbols, and a CycloneDX SBOM attached, with signed build provenance. To verify a package downloaded
+  from the release (the package on nuget.org carries an extra nuget.org signature, so verify the release asset):
+
+  ```sh
+  gh attestation verify Escendit.Orleans.Streaming.Nats.<version>.nupkg --repo escendit/orleans-streaming-nats
+  ```
 - **The wire contract** (the subjects, the headers, and the partitioning) is part of the public API. It only changes
   in a release that says so as a breaking change. The AsyncAPI document's `info.version` is the contract's version,
   not the package's.
