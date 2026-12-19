@@ -40,6 +40,13 @@ internal sealed class FakeNatsJetStreamPublisher : INatsJetStreamPublisher
     /// <value>The call log.</value>
     public IList<string>? CallLog { get; set; }
 
+    /// <summary>
+    /// Gets or sets an action every publish runs after recording the message and before it answers, so a test can
+    /// act while a publish is in flight, such as cancel the caller's token, or <see langword="null"/>.
+    /// </summary>
+    /// <value>The action.</value>
+    public Action? Publishing { get; set; }
+
     /// <inheritdoc />
     public ValueTask<NatsPublishAck> PublishAsync(
         string subject,
@@ -50,6 +57,7 @@ internal sealed class FakeNatsJetStreamPublisher : INatsJetStreamPublisher
         var index = _published.Count;
         _published.Add(new(subject, data.ToArray(), headers, cancellationToken));
         CallLog?.Add("publish");
+        Publishing?.Invoke();
 
         return Exception is null
             ? ValueTask.FromResult(Ack(index))

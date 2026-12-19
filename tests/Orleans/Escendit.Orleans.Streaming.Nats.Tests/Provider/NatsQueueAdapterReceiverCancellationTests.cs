@@ -169,7 +169,7 @@ public sealed class NatsQueueAdapterReceiverCancellationTests : IDisposable
     {
         using var receiver = await CreateInitializedReceiverAsync();
         using var cancellation = new CancellationTokenSource();
-        await cancellation.CancelAsync();
+        _publisher.Publishing = cancellation.Cancel;
         _publisher.Exception = new OperationCanceledException(cancellation.Token);
         var undecodable = new FakeNatsMessageAcknowledger();
         var decodable = new FakeNatsMessageAcknowledger();
@@ -178,11 +178,13 @@ public sealed class NatsQueueAdapterReceiverCancellationTests : IDisposable
         var containers = await receiver.GetQueueMessagesAsync(
             QueueAdapterConstants.UNLIMITED_GET_QUEUE_MSG,
             cancellation.Token);
+        _publisher.Publishing = null;
         _publisher.Exception = null;
         _timeProvider.Advance(AckWait / 2);
         await FetchAsync(receiver);
 
         Assert.Empty(containers);
+        Assert.Equal(2, Consumer.Fetches.Count);
         Assert.Single(_publisher.Published);
         Assert.Equal(0, undecodable.Terms);
         Assert.Equal(0, decodable.InProgressAcks);
