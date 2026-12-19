@@ -634,6 +634,9 @@ Every release is published by hand from a draft. Nothing publishes automatically
    the `-rc.N` suffix of the tag disagree.
 3. `release.yml` verifies, builds, tests, packs, attests, attaches the SBOM and the packages to the release, and
    pushes to nuget.org.
+4. After a stable release, merge a `build(api)` PR that moves the entries of `PublicAPI.Unshipped.txt` to
+   `PublicAPI.Shipped.txt` in the library, so the public API analyzer reports a later removal or change of a released
+   API. A prerelease doesn't ship its API.
 
 The version is always the package version (see [Build configuration](#build-configuration)), never a SemVer bump:
 
