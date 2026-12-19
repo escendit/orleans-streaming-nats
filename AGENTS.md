@@ -68,6 +68,24 @@ dotnet test --solution Solution.slnx -c Release --list-tests --no-build         
 The discovery check doesn't build, so run it after `dotnet build -c Release`. On a tree that isn't built, it reports
 "No test projects were found." and exits with 1.
 
+The integration tests start a NATS server with Testcontainers, in an assembly fixture (`NatsContainerFixture`) that
+every test of the project uses. So every integration test needs a container runtime, even one that never connects to
+NATS. Without one, they all fail with `DockerUnavailableException`. That's expected, and reported as **blocked** (see
+[Writing and fixing tests with agents](#writing-and-fixing-tests-with-agents)).
+
+Testcontainers finds Docker by itself. With rootless Podman, point it at the Podman socket and turn Ryuk off:
+
+```sh
+systemctl --user enable --now podman.socket   # once, if the socket isn't running yet
+DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock TESTCONTAINERS_RYUK_DISABLED=true \
+  dotnet test --project tests/Orleans/Escendit.Orleans.Streaming.Nats.IntegrationTests
+```
+
+- `DOCKER_HOST` tells Testcontainers where the Podman API socket is.
+- `TESTCONTAINERS_RYUK_DISABLED=true` turns off Ryuk, the container that cleans up after a test run. Ryuk needs a
+  privileged socket that rootless Podman doesn't provide. Without Ryuk, a crashed or killed test run can leave the
+  NATS container running: find it with `podman ps -a` and remove it with `podman rm -f <id>`.
+
 Code coverage uses `coverlet.MTP`, which `Directory.Build.props` adds to every test project. To collect it locally the
 way CI does, with the reports written outside the repository:
 
