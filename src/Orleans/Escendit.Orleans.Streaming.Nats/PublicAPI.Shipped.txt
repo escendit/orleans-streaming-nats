@@ -1,1 +1,68 @@
 #nullable enable
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.AckWait.get -> System.TimeSpan
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.AckWait.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.AdditionalFilter.get -> string?
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.AdditionalFilter.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.BackOff.get -> System.Collections.Generic.IReadOnlyList<System.TimeSpan>!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.BackOff.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.ConsumerPrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.ConsumerPrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DeadLetterStreamName.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DeadLetterStreamName.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DeadLetterSubjectPrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DeadLetterSubjectPrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DuplicateWindow.get -> System.TimeSpan
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.DuplicateWindow.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.FetchBatchSize.get -> int
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.FetchBatchSize.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.MaxAckPending.get -> int
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.MaxAckPending.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.MaxDeliver.get -> int
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.MaxDeliver.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.NatsStreamOptions() -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.PartitionCount.get -> int
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.PartitionCount.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.ProvisionStreams.get -> bool
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.ProvisionStreams.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.StreamName.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.StreamName.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.SubjectPrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.SubjectPrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.TypePrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions.TypePrefix.set -> void
+Escendit.Orleans.Streaming.Nats.Diagnostics.NatsStreamingTelemetry
+Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper
+Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper.DefaultCloudEventStreamIdMapper(string! typePrefix = "com.escendit.") -> void
+Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper.GetStreamId(CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Orleans.Runtime.StreamId
+Escendit.Orleans.Streaming.Nats.Mapping.DefaultCloudEventStreamIdMapper.TypePrefix.get -> string!
+Escendit.Orleans.Streaming.Nats.Mapping.ICloudEventStreamIdMapper
+Escendit.Orleans.Streaming.Nats.Mapping.ICloudEventStreamIdMapper.GetStreamId(CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Orleans.Runtime.StreamId
+Escendit.Orleans.Streaming.Nats.NatsPublishException
+Escendit.Orleans.Streaming.Nats.NatsPublishException.NatsPublishException() -> void
+Escendit.Orleans.Streaming.Nats.NatsPublishException.NatsPublishException(string? message) -> void
+Escendit.Orleans.Streaming.Nats.NatsPublishException.NatsPublishException(string? message, System.Exception? innerException) -> void
+Escendit.Orleans.Streaming.Nats.OrganizationMismatchException
+Escendit.Orleans.Streaming.Nats.OrganizationMismatchException.OrganizationMismatchException() -> void
+Escendit.Orleans.Streaming.Nats.OrganizationMismatchException.OrganizationMismatchException(string? message) -> void
+Escendit.Orleans.Streaming.Nats.OrganizationMismatchException.OrganizationMismatchException(string? message, System.Exception? innerException) -> void
+Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException
+Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException() -> void
+Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException(string? message) -> void
+Escendit.Orleans.Streaming.Nats.StreamMappingMismatchException.StreamMappingMismatchException(string? message, System.Exception? innerException) -> void
+Orleans.Hosting.IClusterClientNatsStreamConfigurator
+Orleans.Hosting.INatsStreamConfigurator
+Orleans.Hosting.ISiloNatsStreamConfigurator
+Orleans.Hosting.NatsClientBuilderExtensions
+Orleans.Hosting.NatsSiloBuilderExtensions
+Orleans.Hosting.NatsStreamConfiguratorExtensions
+const Escendit.Orleans.Streaming.Nats.Diagnostics.NatsStreamingTelemetry.Name = "Escendit.Orleans.Streaming.Nats" -> string!
+static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name) -> Orleans.Hosting.IClientBuilder!
+static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name, System.Action<Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions!>! configureOptions) -> Orleans.Hosting.IClientBuilder!
+static Orleans.Hosting.NatsClientBuilderExtensions.AddNatsStreams(this Orleans.Hosting.IClientBuilder! builder, string! name, System.Action<Orleans.Hosting.IClusterClientNatsStreamConfigurator!>! configure) -> Orleans.Hosting.IClientBuilder!
+static Orleans.Hosting.NatsSiloBuilderExtensions.AddNatsStreams(this Orleans.Hosting.ISiloBuilder! builder, string! name) -> Orleans.Hosting.ISiloBuilder!
+static Orleans.Hosting.NatsSiloBuilderExtensions.AddNatsStreams(this Orleans.Hosting.ISiloBuilder! builder, string! name, System.Action<Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions!>! configureOptions) -> Orleans.Hosting.ISiloBuilder!
+static Orleans.Hosting.NatsSiloBuilderExtensions.AddNatsStreams(this Orleans.Hosting.ISiloBuilder! builder, string! name, System.Action<Orleans.Hosting.ISiloNatsStreamConfigurator!>! configure) -> Orleans.Hosting.ISiloBuilder!
+static Orleans.Hosting.NatsStreamConfiguratorExtensions.ConfigureCache(this Orleans.Hosting.ISiloNatsStreamConfigurator! configurator, int cacheSize = 4096) -> void
+static Orleans.Hosting.NatsStreamConfiguratorExtensions.ConfigureNats(this Orleans.Hosting.INatsStreamConfigurator! configurator, System.Action<Microsoft.Extensions.Options.OptionsBuilder<Escendit.Orleans.Streaming.Nats.Configuration.NatsStreamOptions!>!>! configureOptions) -> void
+static Orleans.Hosting.NatsStreamConfiguratorExtensions.ConfigurePartitioning(this Orleans.Hosting.INatsStreamConfigurator! configurator, int partitionCount) -> void
