@@ -132,6 +132,11 @@ dotnet run --no-cache .agents/skills/find-untested-sources/scripts/Find-Untested
 - `Directory.Packages.props`: central package management. **Exact versions only** (no floating versions, no ranges).
   - Every `Microsoft.Orleans.*` entry uses `$(OrleansVersion)`.
   - The package `Version` is `$(OrleansVersion)`, or `$(OrleansVersion).$(PackageRevision)` when `PackageRevision` is set.
+  - `OrleansVersion` stays in the **first** `PropertyGroup`. Renovate's nuget manager reads properties only from
+    there, and that's how it bumps `OrleansVersion` (see `renovate.json`).
+- `renovate.json`: per-repository override of the organization Renovate preset, which it extends. Every
+  `Microsoft.Orleans.*` package and `OrleansVersion` move in one `orleans` PR. Orleans majors and prereleases are
+  never auto-merged.
 - `.globalconfig`: analyzer severities. All CA2xxx/CA3xxx/CA5xxx rules are errors, except CA2007
   (`ConfigureAwait`), which is off because provider code runs on the Orleans scheduler.
 - `nuget.config`: nuget.org only, with package source mapping.
