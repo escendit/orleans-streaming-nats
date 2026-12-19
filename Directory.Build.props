@@ -1,7 +1,7 @@
 <Project>
   <!--
     Import Directory.Packages.props here (instead of letting NuGet import it later) so that
-    $(OrleansVersion) and $(PackageRevision) are available when $(Version) is evaluated below.
+    $(OrleansVersion) is available when $(Version) is evaluated below.
   -->
   <PropertyGroup>
     <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
@@ -64,11 +64,26 @@
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
-  <!-- Versioning: $(OrleansVersion), with .$(PackageRevision) appended when set -->
+  <!--
+    Versioning: $(OrleansVersion), with .$(PackageRevision) appended for a re-release. A revision applies only while
+    $(OrleansVersion) is still $(PackageRevisionOrleansVersion), the Orleans version it was cut for, so the next Orleans
+    bump (Renovate's or anyone's) drops it without anyone clearing it.
+  -->
   <PropertyGroup>
+    <!--
+      Optional fourth version component for a re-release against the same Orleans version: set both the revision and
+      the OrleansVersion it's for. Kept out of Directory.Packages.props, where Renovate's Orleans bump would rewrite
+      PackageRevisionOrleansVersion together with OrleansVersion (scripts/tests/package-version.test.sh).
+    -->
+    <PackageRevision></PackageRevision>
+    <PackageRevisionOrleansVersion></PackageRevisionOrleansVersion>
     <Version>$(OrleansVersion)</Version>
-    <Version Condition="'$(PackageRevision)' != ''">$(OrleansVersion).$(PackageRevision)</Version>
+    <Version Condition="'$(PackageRevision)' != '' and '$(PackageRevisionOrleansVersion)' == '$(OrleansVersion)'">$(OrleansVersion).$(PackageRevision)</Version>
   </PropertyGroup>
+  <Target Name="ValidatePackageRevision" BeforeTargets="Build;Pack">
+    <Error Condition="'$(PackageRevision)' != '' and '$(PackageRevisionOrleansVersion)' == ''"
+           Text="PackageRevision is $(PackageRevision), but PackageRevisionOrleansVersion is empty. Set it to the OrleansVersion the revision is for ($(OrleansVersion)) in Directory.Build.props." />
+  </Target>
 
   <!-- Packaging -->
   <PropertyGroup>

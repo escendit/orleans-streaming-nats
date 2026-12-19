@@ -92,6 +92,13 @@ dotnet test --project tests/Orleans/<Project>.Tests --no-restore \
 
 The commit message checker (see [Commit messages](#commit-messages)) needs only `bash`; its commands are listed there.
 
+The package version tests (see [Build configuration](#build-configuration)) need `bash` and the SDK pinned in
+`global.json`. They evaluate the library project with MSBuild and don't restore or build:
+
+```sh
+scripts/tests/package-version.test.sh
+```
+
 The AsyncAPI document is validated with the pinned `asyncapi/cli` image, the same way as in CI (Docker or Podman, no
 network; the image is the `ASYNCAPI_CLI_IMAGE` in `.github/workflows/asyncapi.yml`):
 
@@ -131,7 +138,21 @@ dotnet run --no-cache .agents/skills/find-untested-sources/scripts/Find-Untested
   versioning. Test projects are detected by the `*Tests` suffix and get xUnit v3 automatically.
 - `Directory.Packages.props`: central package management. **Exact versions only** (no floating versions, no ranges).
   - Every `Microsoft.Orleans.*` entry uses `$(OrleansVersion)`.
-  - The package `Version` is `$(OrleansVersion)`, or `$(OrleansVersion).$(PackageRevision)` when `PackageRevision` is set.
+  - `OrleansVersion` stays in the **first** `PropertyGroup`. Renovate's nuget manager reads properties only from
+    there, and that's how it bumps `OrleansVersion` (see `renovate.json`).
+  - Don't repeat the Orleans version anywhere else in this file. Renovate bumps `OrleansVersion` by replacing the old
+    version string, and can rewrite another occurrence along with it.
+- Package version (`Directory.Build.props`): `$(OrleansVersion)`, or `$(OrleansVersion).$(PackageRevision)` for a
+  re-release of our own fixes against the same Orleans version.
+  - To re-release, set `PackageRevision` and set `PackageRevisionOrleansVersion` to the current `OrleansVersion`.
+    The build fails when a revision has no `PackageRevisionOrleansVersion`.
+  - The revision applies only while `OrleansVersion` equals `PackageRevisionOrleansVersion`. So the next Orleans bump
+    resets the package version to the Orleans version, and nobody has to clear the revision.
+  - Both properties stay in `Directory.Build.props`, never in `Directory.Packages.props` (see above).
+    `scripts/tests/package-version.test.sh` checks all of this.
+- `renovate.json`: per-repository override of the organization Renovate preset, which it extends. Every
+  `Microsoft.Orleans.*` package and `OrleansVersion` move in one `orleans` PR. Orleans majors and prereleases are
+  never auto-merged.
 - `.globalconfig`: analyzer severities. All CA2xxx/CA3xxx/CA5xxx rules are errors, except CA2007
   (`ConfigureAwait`), which is off because provider code runs on the Orleans scheduler.
 - `nuget.config`: nuget.org only, with package source mapping.
@@ -455,7 +476,8 @@ from Microsoft's [`dotnet-msbuild`](https://github.com/dotnet/skills/tree/main/p
 
 - **Build, test, pack**:
   1. Guard: fails if a `Microsoft.Orleans.*` `PackageVersion` doesn't use `$(OrleansVersion)`, or if a project sets
-     `Version`/`VersionOverride` on a `Microsoft.Orleans.*` `PackageReference`.
+     `Version`/`VersionOverride` on a `Microsoft.Orleans.*` `PackageReference`. Then the package version tests
+     (`scripts/tests/package-version.test.sh`).
   2. `dotnet restore --locked-mode`, then build Release.
   3. Unit tests, then integration tests (these use Docker on `ubuntu-latest`).
   4. `dotnet pack`.
