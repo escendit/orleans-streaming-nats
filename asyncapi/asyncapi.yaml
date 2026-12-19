@@ -1,0 +1,425 @@
+# The wire contract of Escendit.Orleans.Streaming.Nats: the NATS subjects, headers, and partitioning that Orleans and
+# non-Orleans publishers and consumers share. CI validates this document (.github/workflows/asyncapi.yml). Update it in
+# the same change as the conventions it describes (README.md, Conventions).
+asyncapi: 3.1.0
+
+info:
+  title: Escendit.Orleans.Streaming.Nats
+  version: 1.0.0
+  description: |
+    The NATS JetStream contract of the Orleans stream provider `Escendit.Orleans.Streaming.Nats`. Stream items are
+    CloudEvents 1.0, published in binary mode: every attribute is a `ce-*` header, and the body is the event data.
+
+    The values shown are the defaults. `SubjectPrefix` (`events`), `PartitionCount` (32), `TypePrefix`
+    (`com.escendit.`), `StreamName` (`EVENTS`), `DeadLetterStreamName` (`EVENTS_DLQ`), and `DeadLetterSubjectPrefix`
+    (`dlq.events`) are configurable; every publisher and consumer of a deployment must use the same values.
+
+    `info.version` is the version of this contract, not of the package. It changes only with a breaking release.
+
+    **Payloads.** The provider is a generic transport: it carries events of any type and owns none. The payload of an
+    event is described by the JSON Schema its `ce-dataschema` header names, published by the service that owns the
+    event type at `https://schemas.escendit.com/`. That's why this document doesn't reference a payload schema.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+  contact:
+    name: Escendit.Orleans.Streaming.Nats
+    url: https://github.com/escendit/orleans-streaming-nats
+  externalDocs:
+    description: The conventions, configuration, and NATS permissions.
+    url: https://github.com/escendit/orleans-streaming-nats#conventions
+  tags:
+    - name: cloudevents
+      description: Messages that are CloudEvents 1.0.
+    - name: dead-letters
+      description: Messages that couldn't be delivered.
+
+defaultContentType: application/json
+
+servers:
+  local:
+    host: localhost:4222
+    protocol: nats
+    description: A local NATS server with JetStream. Each deployment chooses its own servers and credentials.
+
+channels:
+  events:
+    address: events.{partition}.{organization}.{domain}.{entity}.{event}.v{major}.{aggregateId}
+    title: Events
+    summary: Every event, stored in the JetStream stream EVENTS, which captures `events.>`.
+    description: |
+      For example, `events.6.org-01.sales.order.placed.v1.order-12345`.
+
+      Every token is a valid NATS subject token: not empty, and without `.`, `*`, `>`, whitespace, or control
+      characters, so a value can never add tokens to the subject or turn it into a wildcard.
+
+      The durable consumer of partition `k` filters on `events.{k}.>`. Other consumers may use any wildcard filter,
+      for example `events.*.org-01.sales.order.>` for every order event of one organization.
+    parameters:
+      partition:
+        description: |
+          The partition of the event: `FNV-1a-32(UTF-8 bytes of partitionkey) mod PartitionCount`, a number from 0 to
+          `PartitionCount - 1` (31 by default).
+
+          FNV-1a-32 starts with `h = 0x811C9DC5`, and for each byte `b` computes `h = (h XOR b) * 0x01000193 mod 2^32`.
+          Test vector: `org-01/sales/order/order-12345` hashes to `0xCFEFF006`, which is partition `6` of 32.
+        examples:
+          - '6'
+      organization:
+        description: The `organization` extension of the event.
+        examples:
+          - org-01
+      domain:
+        description: The first token of the CloudEvent `type` after the type prefix `com.escendit.`.
+        examples:
+          - sales
+      entity:
+        description: The second token of the CloudEvent `type` after the type prefix.
+        examples:
+          - order
+      event:
+        description: The third token of the CloudEvent `type` after the type prefix.
+        examples:
+          - placed
+      major:
+        description: The major version of the event type, the number after `v` in the last token of the CloudEvent `type`. An ASCII number without leading zeros.
+        examples:
+          - '1'
+      aggregateId:
+        description: The CloudEvent `subject`, the ID of the aggregate the event belongs to.
+        examples:
+          - order-12345
+    messages:
+      cloudEventBinary:
+        $ref: '#/components/messages/cloudEventBinary'
+      cloudEventStructured:
+        $ref: '#/components/messages/cloudEventStructured'
+
+  deadLetters:
+    address: dlq.events.{originalSubject}
+    title: Dead letters
+    summary: Messages that couldn't be delivered, stored in the JetStream stream EVENTS_DLQ, which captures `dlq.events.>`.
+    description: |
+      A message is moved here after its last delivery failed (`MaxDeliver`, 6 by default), when it can't be decoded
+      as a CloudEvent, or when it can't be mapped to an Orleans stream after its last delivery. It's terminated in the
+      event stream only after this stream acknowledged it.
+
+      For example, `dlq.events.events.6.org-01.sales.order.placed.v1.order-12345`.
+    parameters:
+      originalSubject:
+        description: The full subject of the message in the event stream. It has several tokens.
+        examples:
+          - events.6.org-01.sales.order.placed.v1.order-12345
+    messages:
+      deadLetter:
+        $ref: '#/components/messages/deadLetter'
+
+operations:
+  publishEvent:
+    action: send
+    channel:
+      $ref: '#/channels/events'
+    title: Publish an event
+    summary: Publish a CloudEvent in binary mode.
+    description: |
+      The publisher computes the subject and the partition. The CloudEvent `id` is sent as `Nats-Msg-Id`, so JetStream
+      drops a message it has already stored within the stream's duplicate window (2 minutes by default), and
+      publishing again after a failure is safe.
+
+      The Orleans provider publishes only events whose `organization` is the organization of the stream key, and
+      that map to the stream they're published to.
+    tags:
+      - name: cloudevents
+    messages:
+      - $ref: '#/channels/events/messages/cloudEventBinary'
+
+  receiveEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/events'
+    title: Receive events
+    summary: Consume events, at least once, from a durable pull consumer per partition.
+    description: |
+      The Orleans provider reads each partition `k` with the durable consumer `{ConsumerPrefix}-{k}`, filtered on
+      `events.{k}.>`, with explicit acks. A failed delivery isn't acked and is redelivered after the back-off
+      (1s, 5s, 30s, 2m, 10m by default), so consumers must tolerate duplicates. Order is kept within a partition key.
+
+      Both content modes are accepted: binary mode, and structured mode (`application/cloudevents+json`).
+    tags:
+      - name: cloudevents
+    messages:
+      - $ref: '#/channels/events/messages/cloudEventBinary'
+      - $ref: '#/channels/events/messages/cloudEventStructured'
+
+  deadLetterEvent:
+    action: send
+    channel:
+      $ref: '#/channels/deadLetters'
+    title: Dead-letter a message
+    summary: Move a message that couldn't be delivered to the dead-letter stream.
+    description: |
+      The message keeps its body and headers, except `Nats-Expected-*` and `Nats-Rollup`, and gets the
+      `escendit-dlq-*` headers. `Nats-Msg-Id` is kept, so a message that is dead-lettered twice within the duplicate
+      window is stored once.
+    tags:
+      - name: dead-letters
+    messages:
+      - $ref: '#/channels/deadLetters/messages/deadLetter'
+
+  receiveDeadLetter:
+    action: receive
+    channel:
+      $ref: '#/channels/deadLetters'
+    title: Receive dead letters
+    summary: Inspect or replay dead letters, for operators and tools.
+    description: The provider never consumes the dead-letter stream itself.
+    tags:
+      - name: dead-letters
+    messages:
+      - $ref: '#/channels/deadLetters/messages/deadLetter'
+
+components:
+  messages:
+    cloudEventBinary:
+      name: CloudEventBinary
+      title: CloudEvent in binary mode
+      summary: A CloudEvent 1.0, with its attributes in `ce-*` headers and its data in the body.
+      description: |
+        The CloudEvents NATS protocol binding, in binary content mode. The body is the event data, in the format that
+        `ce-datacontenttype` names, and it follows the schema that `ce-dataschema` names. An empty body means the
+        event has no data.
+      tags:
+        - name: cloudevents
+      traits:
+        - $ref: '#/components/messageTraits/cloudEventsBinaryMode'
+      payload:
+        description: The event data. Its schema is the JSON Schema that `ce-dataschema` names.
+      examples:
+        - name: orderPlaced
+          summary: An order was placed.
+          headers:
+            ce-specversion: '1.0'
+            ce-id: 0192f0c4-bbbb-7000-8000-000000000001
+            ce-source: urn:escendit:sales
+            ce-type: com.escendit.sales.order.placed.v1
+            ce-time: '2026-01-02T03:04:05Z'
+            ce-datacontenttype: application/json
+            ce-dataschema: https://schemas.escendit.com/sales/order/placed/v1.0.json
+            ce-subject: order-12345
+            ce-organization: org-01
+            ce-partitionkey: org-01/sales/order/order-12345
+            ce-traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+            Content-Type: application/json
+            Nats-Msg-Id: 0192f0c4-bbbb-7000-8000-000000000001
+          payload:
+            orderId: order-12345
+
+    cloudEventStructured:
+      name: CloudEventStructured
+      title: CloudEvent in structured mode
+      summary: A CloudEvent 1.0 in the JSON event format. Accepted on receipt; the provider never publishes it.
+      contentType: application/cloudevents+json
+      tags:
+        - name: cloudevents
+      headers:
+        type: object
+        required:
+          - Content-Type
+        properties:
+          Content-Type:
+            type: string
+            description: The CloudEvents media type, matched case-insensitively.
+            const: application/cloudevents+json
+      payload:
+        $ref: '#/components/schemas/cloudEventStructured'
+
+    deadLetter:
+      name: DeadLetter
+      title: Dead letter
+      summary: A message that couldn't be delivered, with its original body and headers.
+      description: |
+        The original message, usually a CloudEvent in binary mode, plus the `escendit-dlq-*` headers. A message that
+        couldn't be decoded (`decode-failed`) may not be a CloudEvent at all, so the CloudEvent headers aren't
+        required here.
+      tags:
+        - name: dead-letters
+      headers:
+        allOf:
+          - $ref: '#/components/schemas/cloudEventHeaders'
+          - $ref: '#/components/schemas/deadLetterHeaders'
+      payload:
+        description: The original body, unchanged.
+
+  messageTraits:
+    cloudEventsBinaryMode:
+      name: CloudEventsBinaryMode
+      title: CloudEvents binary mode
+      summary: The CloudEvent attributes as `ce-*` headers, including the platform extensions.
+      headers:
+        allOf:
+          - $ref: '#/components/schemas/cloudEventHeaders'
+          - type: object
+            required:
+              - ce-specversion
+              - ce-id
+              - ce-source
+              - ce-type
+              - ce-time
+              - ce-datacontenttype
+              - ce-dataschema
+              - ce-subject
+              - ce-partitionkey
+              - ce-organization
+              - Nats-Msg-Id
+
+  schemas:
+    cloudEventHeaders:
+      type: object
+      description: |
+        The headers of a CloudEvent in binary mode. Each value is the attribute's canonical string representation,
+        percent-encoded: space, `"`, `%`, and every character outside U+0021 to U+007E are written as their UTF-8
+        bytes, `%XX` with upper-case hex. For example, `Zürich` is `Z%C3%BCrich`. Header names are matched
+        case-insensitively. Unknown `ce-*` headers are string extensions.
+      properties:
+        ce-specversion:
+          type: string
+          description: The CloudEvents version.
+          const: '1.0'
+        ce-id:
+          type: string
+          description: The event ID, unique per `ce-source`. A UUIDv7 is recommended.
+          minLength: 1
+        ce-source:
+          type: string
+          description: A URI reference that identifies the context the event happened in.
+          format: uri-reference
+        ce-type:
+          type: string
+          description: '`com.escendit.{domain}.{entity}.{event}.v{major}`. The part after the prefix is in the subject.'
+          pattern: ^com\.escendit\.[^.\s*>]+\.[^.\s*>]+\.[^.\s*>]+\.v(0|[1-9][0-9]*)$
+        ce-time:
+          type: string
+          description: When the event happened, as an RFC 3339 timestamp.
+          format: date-time
+        ce-datacontenttype:
+          type: string
+          description: The media type of the body, for example `application/json`.
+        ce-dataschema:
+          type: string
+          description: The URI of the schema of the body, the exact version the producer emits.
+          format: uri
+        ce-subject:
+          type: string
+          description: The ID of the aggregate the event belongs to. A single subject token.
+          pattern: ^[^.\s*>]+$
+        ce-partitionkey:
+          type: string
+          description: |
+            The ordering scope; it selects the partition. Recommended: `{organization}/{domain}/{entity}/{aggregate-id}`.
+            A coarser key, with its reason, is documented by the event type's owner.
+          minLength: 1
+        ce-organization:
+          type: string
+          description: The organization the event belongs to. A single subject token.
+          pattern: ^[^.\s*>]+$
+        ce-traceparent:
+          type: string
+          description: The W3C Trace Context `traceparent` (CloudEvents Distributed Tracing extension). Optional on publish; added by the provider when it's missing.
+          pattern: ^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$
+        ce-tracestate:
+          type: string
+          description: The W3C Trace Context `tracestate`.
+        ce-correlationid:
+          type: string
+          description: The ID of the request that caused the event, carried unchanged along the whole chain. Optional.
+          minLength: 1
+        ce-causationid:
+          type: string
+          description: The ID of the event or command that directly caused this event. Optional.
+        ce-authtype:
+          type: string
+          description: The type of principal that caused the event (CloudEvents Auth Context extension). Optional.
+        ce-authid:
+          type: string
+          description: The ID of the principal that caused the event (CloudEvents Auth Context extension). Optional.
+        ce-dataref:
+          type: string
+          description: A reference to the event data when it's stored elsewhere (CloudEvents Dataref extension). Optional.
+          format: uri-reference
+        Content-Type:
+          type: string
+          description: The same value as `ce-datacontenttype`. When both are present, `ce-datacontenttype` wins.
+        Nats-Msg-Id:
+          type: string
+          description: The CloudEvent `id`. JetStream drops a message with an ID it has stored within the duplicate window.
+
+    deadLetterHeaders:
+      type: object
+      description: The headers the provider adds to a dead letter.
+      required:
+        - escendit-dlq-reason
+        - escendit-dlq-consumer
+        - escendit-dlq-delivered
+        - escendit-dlq-stream-seq
+      properties:
+        escendit-dlq-reason:
+          type: string
+          description: Why the message was dead-lettered.
+          enum:
+            - delivery-failed
+            - decode-failed
+            - mapping-failed
+        escendit-dlq-consumer:
+          type: string
+          description: The durable consumer the message came from, for example `nats-6`.
+        escendit-dlq-delivered:
+          type: string
+          description: How many times the message was delivered, as a decimal number.
+          pattern: ^[1-9][0-9]*$
+        escendit-dlq-stream-seq:
+          type: string
+          description: The message's sequence in the event stream, as a decimal number.
+          pattern: ^[1-9][0-9]*$
+
+    cloudEventStructured:
+      type: object
+      description: A CloudEvent in the JSON event format. The attributes are the ones of the binary mode, without the `ce-` prefix.
+      required:
+        - specversion
+        - id
+        - source
+        - type
+        - time
+        - datacontenttype
+        - dataschema
+        - subject
+        - partitionkey
+        - organization
+      properties:
+        specversion:
+          type: string
+          const: '1.0'
+        id:
+          type: string
+        source:
+          type: string
+        type:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+        dataschema:
+          type: string
+        subject:
+          type: string
+        partitionkey:
+          type: string
+        organization:
+          type: string
+        data:
+          description: The event data, when `datacontenttype` is JSON.
+        data_base64:
+          type: string
+          description: The event data, base64-encoded, when it's binary.
