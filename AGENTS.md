@@ -476,7 +476,8 @@ from Microsoft's [`dotnet-msbuild`](https://github.com/dotnet/skills/tree/main/p
 
 - **Build, test, pack**:
   1. Guard: fails if a `Microsoft.Orleans.*` `PackageVersion` doesn't use `$(OrleansVersion)`, or if a project sets
-     `Version`/`VersionOverride` on a `Microsoft.Orleans.*` `PackageReference`.
+     `Version`/`VersionOverride` on a `Microsoft.Orleans.*` `PackageReference`. Then the package version tests
+     (`scripts/tests/package-version.test.sh`).
   2. `dotnet restore --locked-mode`, then build Release.
   3. Unit tests, then integration tests (these use Docker on `ubuntu-latest`).
   4. `dotnet pack`.
