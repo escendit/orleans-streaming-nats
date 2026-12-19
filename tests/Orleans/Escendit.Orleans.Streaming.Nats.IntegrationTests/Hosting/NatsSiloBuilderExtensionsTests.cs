@@ -21,7 +21,9 @@ public sealed class NatsSiloBuilderExtensionsTests
 
     /// <summary>
     /// A silo with invalid NATS stream options doesn't start, and the failure carries the validator's message. The
-    /// validation runs before the silo connects to anything, so the test needs no NATS server.
+    /// validation runs before the silo connects to anything, so the test doesn't use the NATS server. It still needs a
+    /// container runtime, because <see cref="NatsContainerFixture"/> starts the NATS server for every test of the
+    /// assembly.
     /// </summary>
     /// <returns>A task that completes when the test is done.</returns>
     [Fact]
@@ -54,7 +56,9 @@ public sealed class NatsSiloBuilderExtensionsTests
 
     /// <summary>
     /// A silo with two providers that share the durable consumers of one stream doesn't start, and the failure names
-    /// both providers. The check runs before the silo connects to anything, so the test needs no NATS server.
+    /// both providers. The check runs before the silo connects to anything, so the test doesn't use the NATS server. It
+    /// still needs a container runtime, because <see cref="NatsContainerFixture"/> starts the NATS server for every
+    /// test of the assembly.
     /// </summary>
     /// <returns>A task that completes when the test is done.</returns>
     [Fact]
