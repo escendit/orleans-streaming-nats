@@ -37,6 +37,12 @@ internal sealed class FakeNatsPartitionConsumer : INatsPartitionConsumer
     public bool BlockedFetchStarted { get; private set; }
 
     /// <summary>
+    /// Gets or sets the exception the next fetch throws after recording it, or <see langword="null"/>.
+    /// </summary>
+    /// <value>The exception.</value>
+    public Exception? FetchException { get; set; }
+
+    /// <summary>
     /// Queues the messages of the next fetch.
     /// </summary>
     /// <param name="messages">The messages.</param>
@@ -48,6 +54,12 @@ internal sealed class FakeNatsPartitionConsumer : INatsPartitionConsumer
         CancellationToken cancellationToken)
     {
         _fetches.Add(maxMessages);
+        if (FetchException is { } exception)
+        {
+            FetchException = null;
+            throw exception;
+        }
+
         if (BlockNextFetch)
         {
             BlockNextFetch = false;
