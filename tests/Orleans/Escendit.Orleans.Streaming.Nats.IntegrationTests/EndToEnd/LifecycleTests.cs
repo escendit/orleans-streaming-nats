@@ -6,7 +6,11 @@ namespace Escendit.Orleans.Streaming.Nats.IntegrationTests.EndToEnd;
 using System.Globalization;
 using Escendit.Orleans.Streaming.Nats.Configuration;
 using Escendit.Orleans.Streaming.Nats.IntegrationTests.TestGrains;
+using global::Orleans.Configuration;
+using global::Orleans.Hosting;
 using global::Orleans.TestingHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using NATS.Client.JetStream;
 using Xunit;
 
@@ -19,6 +23,13 @@ public sealed class LifecycleTests
 {
     private const int Timeout = 60_000;
     private const short SiloCount = 2;
+
+    /// <summary>
+    /// The event ID Orleans' pulling agent logs a failed read with (<c>ErrorCode.PersistentStreamPullingAgent_12</c>).
+    /// </summary>
+    private const int PullingAgentReadErrorEventId = 103312;
+
+    private static readonly TimeSpan PullingPeriod = TimeSpan.FromMilliseconds(1);
 
     private readonly NatsContainerFixture _nats;
 
@@ -172,6 +183,45 @@ public sealed class LifecycleTests
             Assert.Empty(expected.Except(events.Select(e => e.CloudEvent.Id!), StringComparer.Ordinal));
             Assert.Contains(events, e => e.Silo != siloBeforeRestart);
         }
+    }
+
+    /// <summary>
+    /// A silo that stops gracefully while its pulling agents read doesn't log a read error: the pulling agent cancels
+    /// a read in flight when it stops, and the receiver returns no messages instead of throwing the cancellation.
+    /// </summary>
+    /// <remarks>
+    /// The pulling agents read every few milliseconds on several partitions, so reads are likely to be in flight when
+    /// the silo stops. The unit tests of the receiver cover the cancellation of each read step deterministically.
+    /// </remarks>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact(Timeout = Timeout)]
+    public async Task StoppingSiloLogsNoPullingAgentReadErrors()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var provider = NatsTestNames.ForCurrentTest().Provider;
+        using var logs = new LogRecorder();
+        await using var cluster = await NatsTestCluster.StartAsync(
+            _nats,
+            cancellationToken,
+            SiloCount,
+            options => options.PartitionCount = 16,
+            silo =>
+            {
+                silo.Services.AddSingleton<ILoggerProvider>(logs);
+                silo.Services.Configure<StreamPullingAgentOptions>(
+                    provider,
+                    options => options.GetQueueMsgsTimerPeriod = PullingPeriod);
+            });
+        var published = TestEvent.Placed("evt-0001", "order-1");
+        var consumer = await cluster.SubscribeAsync(published.StreamNamespace, published.StreamKey);
+        await cluster.Producer.PublishAsync([published]);
+        await cluster.WaitForAsync(consumer, 1, cancellationToken);
+
+        await cluster.Cluster.StopSiloAsync(cluster.Cluster.Silos[1], cancellationToken);
+
+        Assert.DoesNotContain(
+            logs.Entries,
+            entry => entry.Level == LogLevel.Error && entry.EventId.Id == PullingAgentReadErrorEventId);
     }
 
     /// <summary>

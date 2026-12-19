@@ -65,6 +65,13 @@ using NATS.Client.JetStream.Models;
 /// stays.
 /// </para>
 /// <para>
+/// When the caller cancels the token of <see cref="GetQueueMessagesAsync(int, CancellationToken)"/>, as the pulling
+/// agent does when it stops before it shuts the receiver down, the read returns no messages instead of throwing, so
+/// the pulling agent doesn't log the cancellation as a read error. The bind, the in-progress acks, the fetch, and the
+/// moves to the dead-letter stream stop, none of the fetched messages becomes pending, and JetStream delivers them
+/// again after their ack wait. The messages that were pending stay pending.
+/// </para>
+/// <para>
 /// The pulling agent of the queue calls the receiver on the Orleans scheduler, one thread at a time, so it isn't
 /// thread-safe. Calls may interleave at their awaits: <see cref="Shutdown(TimeSpan, CancellationToken)"/> and
 /// <see cref="OnDeliveryFailureAsync(StreamSequenceToken?, CancellationToken)"/> may run while a fetch is awaited, so
@@ -169,7 +176,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
         await SendInProgressAcksAsync(cancellationToken);
 
         var batchSize = maxCount < 0 ? _fetchBatchSize : Math.Min(maxCount, _fetchBatchSize);
-        if (batchSize == 0 || _stopped)
+        if (batchSize == 0 || _stopped || cancellationToken.IsCancellationRequested)
         {
             return [];
         }
@@ -181,7 +188,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             {
                 messages = await consumer.FetchNoWaitAsync(batchSize, linked.Token);
             }
-            catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+            catch (OperationCanceledException) when (IsCancelled(cancellationToken))
             {
                 return [];
             }
@@ -411,7 +418,8 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// Gets the bound consumer, or binds it: Orleans calls Initialize only once, so a receiver whose Initialize failed
     /// binds here. A failure propagates, so the pulling agent logs it and tries again.
     /// </summary>
-    /// <returns>The consumer, or <see langword="null"/> if the receiver was shut down meanwhile.</returns>
+    /// <returns>The consumer, or <see langword="null"/> if the receiver was shut down or the caller cancelled the bind
+    /// meanwhile.</returns>
     private async Task<INatsPartitionConsumer?> GetOrBindConsumerAsync(CancellationToken cancellationToken)
     {
         if (_consumer is { } bound)
@@ -425,7 +433,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             var consumer = await BindAsync(linked.Token);
             return _stopped ? null : consumer;
         }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsCancelled(cancellationToken))
         {
             return null;
         }
@@ -434,7 +442,8 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     /// <summary>
     /// Moves the dead letters of a fetch to the dead-letter stream, one at a time.
     /// </summary>
-    /// <returns><see langword="false"/> if the receiver was shut down meanwhile, so the fetch returns nothing.</returns>
+    /// <returns><see langword="false"/> if the receiver was shut down or the caller cancelled the moves meanwhile, so
+    /// the fetch returns nothing.</returns>
     private async Task<bool> DeadLetterAllAsync(
         List<(NatsReceivedMessage Message, string Reason)> deadLetters,
         CancellationToken cancellationToken)
@@ -456,7 +465,7 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
                 }
             }
         }
-        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        catch (OperationCanceledException) when (IsCancelled(cancellationToken))
         {
             return false;
         }
@@ -509,12 +518,25 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
     }
 
     /// <summary>
+    /// Gets a value indicating whether a read step was cancelled: by <see cref="Shutdown(TimeSpan,
+    /// CancellationToken)"/>, or by the caller, as the pulling agent does when it stops before it shuts the receiver
+    /// down. A cancelled read returns no messages instead of throwing, so the pulling agent doesn't log it as a read
+    /// error. A cancellation that comes from neither still propagates.
+    /// </summary>
+    private bool IsCancelled(CancellationToken cancellationToken) =>
+        _shutdown.IsCancellationRequested || cancellationToken.IsCancellationRequested;
+
+    /// <summary>
     /// Forgets an earlier delivery of a message the receiver doesn't hand to Orleans, so that delivery is neither
     /// acked nor kept alive by in-progress acks.
     /// </summary>
     private void ForgetPending(NatsReceivedMessage message) =>
         _pending.Remove(message.StreamSequence);
 
+    /// <summary>
+    /// Sends in-progress acks for the pending messages that have reached half their ack wait. Stops when the receiver
+    /// is shut down or the caller cancels, and leaves the remaining messages pending.
+    /// </summary>
     private async Task SendInProgressAcksAsync(CancellationToken cancellationToken)
     {
         var now = _timeProvider.GetUtcNow();
@@ -528,6 +550,10 @@ internal sealed partial class NatsQueueAdapterReceiver : IQueueAdapterReceiver, 
             try
             {
                 await pending.Message.Acknowledger.InProgressAsync(cancellationToken);
+            }
+            catch (OperationCanceledException) when (IsCancelled(cancellationToken))
+            {
+                return;
             }
             catch (NatsException exception)
             {
