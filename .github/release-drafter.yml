@@ -57,7 +57,13 @@ categories:
         types: ['build', 'ci', 'chore', 'refactor', 'style', 'test', 'revert']
   # Receives every change that no category above matched.
   - title: 'Other changes'
+# Release Drafter puts the header input straight in front of the template,
+# with no separator, and the action trims the header's trailing newlines. The
+# two leading blank lines (a block scalar keeps them) keep the header ("Built
+# against Microsoft Orleans ...") apart from the changes.
 template: |
+
+
   $CHANGES
 
   **Contributors:** $CONTRIBUTORS
