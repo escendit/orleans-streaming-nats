@@ -66,9 +66,8 @@
 
   <!--
     Versioning: $(OrleansVersion), with .$(PackageRevision) appended for a re-release, and -$(VersionSuffix) for a
-    prerelease. A revision applies only while
-    $(OrleansVersion) is still $(PackageRevisionOrleansVersion), the Orleans version it was cut for, so the next Orleans
-    bump (Renovate's or anyone's) drops it without anyone clearing it.
+    prerelease. A revision applies only while $(OrleansVersion) is still $(PackageRevisionOrleansVersion), the Orleans
+    version it was cut for, so the next Orleans bump (Renovate's or anyone's) drops it without anyone clearing it.
   -->
   <PropertyGroup>
     <!--
