@@ -206,6 +206,68 @@ public sealed class NatsQueueAdapterReceiverCancellationTests : IDisposable
         Assert.Single(Consumer.Fetches);
     }
 
+    /// <summary>
+    /// A consumer bind on a fetch after a failed initialize that throws <see cref="OperationCanceledException"/>
+    /// while neither the caller's token nor the receiver's shutdown is cancelled still throws, so the pulling agent
+    /// logs it and tries again.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CancelledBindWithoutCancelledTokenThrows()
+    {
+        using var receiver = CreateReceiver();
+        _client.FailingCreates = 1;
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => receiver.Initialize(InitializeTimeout, TestContext.Current.CancellationToken));
+        _client.FailingCreates = 1;
+        _client.Exception = new OperationCanceledException();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => FetchAsync(receiver));
+
+        Assert.Empty(Consumer.Fetches);
+    }
+
+    /// <summary>
+    /// An in-progress ack that throws <see cref="OperationCanceledException"/> while neither the caller's token nor
+    /// the receiver's shutdown is cancelled still throws, so the pulling agent logs it and tries again.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CancelledInProgressAckWithoutCancelledTokenThrows()
+    {
+        using var receiver = await CreateInitializedReceiverAsync();
+        var acknowledger = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(BinaryMessage(1, acknowledger));
+        await FetchAsync(receiver);
+        _timeProvider.Advance(AckWait / 2);
+        acknowledger.Exception = new OperationCanceledException();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => FetchAsync(receiver));
+
+        Assert.Single(Consumer.Fetches);
+        Assert.Equal(1, acknowledger.InProgressAcks);
+    }
+
+    /// <summary>
+    /// A dead-letter move that throws <see cref="OperationCanceledException"/> while neither the caller's token nor
+    /// the receiver's shutdown is cancelled still throws, so the pulling agent logs it and tries again. The dead
+    /// letter isn't terminated, so JetStream delivers it again.
+    /// </summary>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Fact]
+    public async Task CancelledDeadLetterMoveWithoutCancelledTokenThrows()
+    {
+        using var receiver = await CreateInitializedReceiverAsync();
+        _publisher.Exception = new OperationCanceledException();
+        var undecodable = new FakeNatsMessageAcknowledger();
+        Consumer.Enqueue(UndecodableMessage(41, undecodable));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => FetchAsync(receiver));
+
+        Assert.Single(_publisher.Published);
+        Assert.Equal(0, undecodable.Terms);
+    }
+
     private static CloudEvent CreateEvent(ulong sequence)
     {
         var cloudEvent = new CloudEvent(CloudEventAttributes.KnownExtensions)
