@@ -178,7 +178,7 @@ public class CloudEventEnvelopeValidatorTests
 
         Assert.False(result.IsValid);
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(attributeName, CloudEventEnvelopeViolationKind.Missing), violation);
+        Assert.Equal(new CloudEventViolation(attributeName, CloudEventViolationKind.Missing), violation);
     }
 
     /// <summary>
@@ -197,7 +197,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(attributeName, CloudEventEnvelopeViolationKind.Empty), violation);
+        Assert.Equal(new CloudEventViolation(attributeName, CloudEventViolationKind.Empty), violation);
     }
 
     /// <summary>
@@ -233,7 +233,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(attributeName, CloudEventEnvelopeViolationKind.WrongType), violation);
+        Assert.Equal(new CloudEventViolation(attributeName, CloudEventViolationKind.WrongType), violation);
     }
 
     /// <summary>
@@ -253,9 +253,9 @@ public class CloudEventEnvelopeValidatorTests
         Assert.False(result.IsValid);
         Assert.Equal(
             [
-                new CloudEventEnvelopeViolation(Id, CloudEventEnvelopeViolationKind.Missing),
-                new CloudEventEnvelopeViolation(Subject, CloudEventEnvelopeViolationKind.Missing),
-                new CloudEventEnvelopeViolation(Organization, CloudEventEnvelopeViolationKind.Missing),
+                new CloudEventViolation(Id, CloudEventViolationKind.Missing),
+                new CloudEventViolation(Subject, CloudEventViolationKind.Missing),
+                new CloudEventViolation(Organization, CloudEventViolationKind.Missing),
             ],
             result.Violations);
     }
@@ -271,7 +271,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(new CloudEvent());
 
         Assert.Equal(
-            RequiredAttributes().Select(row => new CloudEventEnvelopeViolation(row.Data, CloudEventEnvelopeViolationKind.Missing)),
+            RequiredAttributes().Select(row => new CloudEventViolation(row.Data, CloudEventViolationKind.Missing)),
             result.Violations);
     }
 
@@ -316,7 +316,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(PartitionKey, CloudEventEnvelopeViolationKind.Missing), violation);
+        Assert.Equal(new CloudEventViolation(PartitionKey, CloudEventViolationKind.Missing), violation);
     }
 
     /// <summary>
@@ -351,7 +351,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat), violation);
+        Assert.Equal(new CloudEventViolation(TraceParent, CloudEventViolationKind.InvalidFormat), violation);
     }
 
     /// <summary>
@@ -369,7 +369,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat), violation);
+        Assert.Equal(new CloudEventViolation(TraceParent, CloudEventViolationKind.InvalidFormat), violation);
     }
 
     /// <summary>
@@ -385,7 +385,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.Empty), violation);
+        Assert.Equal(new CloudEventViolation(TraceParent, CloudEventViolationKind.Empty), violation);
     }
 
     /// <summary>
@@ -403,7 +403,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.WrongType), violation);
+        Assert.Equal(new CloudEventViolation(TraceParent, CloudEventViolationKind.WrongType), violation);
     }
 
     /// <summary>
@@ -429,13 +429,13 @@ public class CloudEventEnvelopeValidatorTests
     /// <param name="kind">The name of the kind of violation; the enum is internal, so a public test can't take it.</param>
     /// <param name="expected">The expected description.</param>
     [Theory]
-    [InlineData(nameof(CloudEventEnvelopeViolationKind.Missing), "CloudEvent attribute 'partitionkey' is missing.")]
-    [InlineData(nameof(CloudEventEnvelopeViolationKind.Empty), "CloudEvent attribute 'partitionkey' is empty.")]
-    [InlineData(nameof(CloudEventEnvelopeViolationKind.WrongType), "CloudEvent attribute 'partitionkey' has the wrong type.")]
-    [InlineData(nameof(CloudEventEnvelopeViolationKind.InvalidFormat), "CloudEvent attribute 'partitionkey' has the wrong format.")]
+    [InlineData(nameof(CloudEventViolationKind.Missing), "CloudEvent attribute 'partitionkey' is missing.")]
+    [InlineData(nameof(CloudEventViolationKind.Empty), "CloudEvent attribute 'partitionkey' is empty.")]
+    [InlineData(nameof(CloudEventViolationKind.WrongType), "CloudEvent attribute 'partitionkey' has the wrong type.")]
+    [InlineData(nameof(CloudEventViolationKind.InvalidFormat), "CloudEvent attribute 'partitionkey' has the wrong format.")]
     public void ViolationDescriptionNamesAttributeAndProblem(string kind, string expected)
     {
-        var violation = new CloudEventEnvelopeViolation(PartitionKey, Enum.Parse<CloudEventEnvelopeViolationKind>(kind));
+        var violation = new CloudEventViolation(PartitionKey, Enum.Parse<CloudEventViolationKind>(kind));
 
         Assert.Equal(expected, violation.ToString());
     }
@@ -446,7 +446,7 @@ public class CloudEventEnvelopeValidatorTests
     [Fact]
     public void UndefinedViolationKindIsDescribedAsInvalid()
     {
-        var violation = new CloudEventEnvelopeViolation(PartitionKey, (CloudEventEnvelopeViolationKind)99);
+        var violation = new CloudEventViolation(PartitionKey, (CloudEventViolationKind)99);
 
         Assert.Equal("CloudEvent attribute 'partitionkey' is invalid.", violation.ToString());
     }
@@ -532,7 +532,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(CorrelationId, CloudEventEnvelopeViolationKind.Empty), violation);
+        Assert.Equal(new CloudEventViolation(CorrelationId, CloudEventViolationKind.Empty), violation);
     }
 
     /// <summary>
@@ -549,7 +549,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(CorrelationId, CloudEventEnvelopeViolationKind.WrongType), violation);
+        Assert.Equal(new CloudEventViolation(CorrelationId, CloudEventViolationKind.WrongType), violation);
     }
 
     /// <summary>
@@ -566,7 +566,7 @@ public class CloudEventEnvelopeValidatorTests
         var result = validator.Validate(cloudEvent);
 
         var violation = Assert.Single(result.Violations);
-        Assert.Equal(new CloudEventEnvelopeViolation(CorrelationId, CloudEventEnvelopeViolationKind.Empty), violation);
+        Assert.Equal(new CloudEventViolation(CorrelationId, CloudEventViolationKind.Empty), violation);
     }
 
     /// <summary>
@@ -585,8 +585,8 @@ public class CloudEventEnvelopeValidatorTests
 
         Assert.Equal(
             [
-                new CloudEventEnvelopeViolation(TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat),
-                new CloudEventEnvelopeViolation(CorrelationId, CloudEventEnvelopeViolationKind.Empty),
+                new CloudEventViolation(TraceParent, CloudEventViolationKind.InvalidFormat),
+                new CloudEventViolation(CorrelationId, CloudEventViolationKind.Empty),
             ],
             result.Violations);
     }

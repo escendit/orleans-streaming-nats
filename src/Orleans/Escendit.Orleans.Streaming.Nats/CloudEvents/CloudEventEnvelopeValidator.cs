@@ -85,12 +85,12 @@ internal sealed class CloudEventEnvelopeValidator
     /// <param name="cloudEvent">The CloudEvent.</param>
     /// <returns>The result, with every violation in the order the attributes are checked.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="cloudEvent"/> is <see langword="null"/>.</exception>
-    public CloudEventEnvelopeValidationResult Validate(CloudEvent cloudEvent)
+    public CloudEventValidationResult Validate(CloudEvent cloudEvent)
     {
         ArgumentNullException.ThrowIfNull(cloudEvent);
 
         var specVersion = cloudEvent.SpecVersion;
-        List<CloudEventEnvelopeViolation>? violations = null;
+        List<CloudEventViolation>? violations = null;
 
         CheckString(cloudEvent, specVersion.IdAttribute.Name, ref violations);
         CheckSet(cloudEvent, specVersion.SourceAttribute.Name, ref violations);
@@ -109,17 +109,17 @@ internal sealed class CloudEventEnvelopeValidator
 
         CheckOptionalString(cloudEvent, CloudEventAttributes.CorrelationId, ref violations);
 
-        return CloudEventEnvelopeValidationResult.FromViolations(violations);
+        return CloudEventValidationResult.FromViolations(violations);
     }
 
     private static void CheckSet(
         CloudEvent cloudEvent,
         string attributeName,
-        ref List<CloudEventEnvelopeViolation>? violations)
+        ref List<CloudEventViolation>? violations)
     {
         if (cloudEvent[attributeName] is null)
         {
-            Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Missing);
+            Add(ref violations, attributeName, CloudEventViolationKind.Missing);
         }
     }
 
@@ -129,7 +129,7 @@ internal sealed class CloudEventEnvelopeValidator
     private static void CheckOptionalString(
         CloudEvent cloudEvent,
         string attributeName,
-        ref List<CloudEventEnvelopeViolation>? violations)
+        ref List<CloudEventViolation>? violations)
     {
         if (cloudEvent[attributeName] is not null)
         {
@@ -137,12 +137,12 @@ internal sealed class CloudEventEnvelopeValidator
         }
     }
 
-    private static void CheckTraceParent(CloudEvent cloudEvent, ref List<CloudEventEnvelopeViolation>? violations)
+    private static void CheckTraceParent(CloudEvent cloudEvent, ref List<CloudEventViolation>? violations)
     {
         if (CheckString(cloudEvent, CloudEventAttributes.TraceParent, ref violations) is { } traceParent
             && !IsW3CTraceParent(traceParent))
         {
-            Add(ref violations, CloudEventAttributes.TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat);
+            Add(ref violations, CloudEventAttributes.TraceParent, CloudEventViolationKind.InvalidFormat);
         }
     }
 
@@ -159,27 +159,27 @@ internal sealed class CloudEventEnvelopeValidator
     private static string? CheckString(
         CloudEvent cloudEvent,
         string attributeName,
-        ref List<CloudEventEnvelopeViolation>? violations)
+        ref List<CloudEventViolation>? violations)
     {
         switch (cloudEvent[attributeName])
         {
             case null:
-                Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Missing);
+                Add(ref violations, attributeName, CloudEventViolationKind.Missing);
                 return null;
             case string value when string.IsNullOrWhiteSpace(value):
-                Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Empty);
+                Add(ref violations, attributeName, CloudEventViolationKind.Empty);
                 return null;
             case string value:
                 return value;
             default:
-                Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.WrongType);
+                Add(ref violations, attributeName, CloudEventViolationKind.WrongType);
                 return null;
         }
     }
 
     private static void Add(
-        ref List<CloudEventEnvelopeViolation>? violations,
+        ref List<CloudEventViolation>? violations,
         string attributeName,
-        CloudEventEnvelopeViolationKind kind) =>
+        CloudEventViolationKind kind) =>
         (violations ??= []).Add(new(attributeName, kind));
 }

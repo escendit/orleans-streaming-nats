@@ -6,7 +6,7 @@ namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 /// <summary>
 /// What is wrong with a CloudEvent attribute that the envelope checks.
 /// </summary>
-internal enum CloudEventEnvelopeViolationKind
+internal enum CloudEventViolationKind
 {
     /// <summary>
     /// The attribute is not set.
