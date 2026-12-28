@@ -143,6 +143,8 @@ For example, `events.6.org-01.sales.order.placed.v1.order-12345`.
 - Every token must be a valid NATS subject token: not empty, and without `.`, `*`, `>`, whitespace, or control
   characters. A value can never add tokens to the subject or turn it into a wildcard.
 - `{major}` is an ASCII number without leading zeros (`v1`, `v12`, not `v01`), so one version has one subject.
+- To check an event against these rules before publishing it, see
+  [Checking events before publishing](#checking-events-before-publishing).
 - The partition consumer `k` filters on `events.{k}.>` (or `events.{k}.{AdditionalFilter}`). Other consumers can use
   any wildcard filter, for example `events.*.org-01.sales.order.>` for all order events of one organization.
 
@@ -178,6 +180,8 @@ Test vector, which every implementation must pass: `org-01/sales/order/order-123
   extensions `partitionkey` and `organization`. String values must not be empty or white space.
 - **Optional extensions:** `traceparent` and `tracestate` (W3C Trace Context; a `traceparent` must be valid if it's
   set), `correlationid`, `causationid`, `authtype` and `authid`, and `dataref`.
+- To check an event against these rules before publishing it, see
+  [Checking events before publishing](#checking-events-before-publishing).
 
 ### Deduplication
 
@@ -209,6 +213,44 @@ Before publishing a batch, the provider checks every event, and publishes none i
 5. The attributes make a valid subject; otherwise `ArgumentException`.
 
 Rejected events are logged and counted by reason, without their data, organization, or aggregate ID.
+
+### Checking events before publishing
+
+A publisher that retries a failed batch until it succeeds can check its events first, with the same rules the
+provider uses, so one event the provider can't accept doesn't stop it for good:
+
+- `CloudEventEnvelopeValidator` makes check 2 above. Pass `requireTraceParent: false` to check exactly what the
+  provider checks: it sets a missing `traceparent` itself. The default, `true`, also requires `traceparent`.
+- `NatsSubjectValidator` makes check 5: the `type` (`TypePrefix` and `{domain}.{entity}.{event}.v{major}`), the
+  `organization`, and the `subject` make a valid NATS subject. Pass the provider's `TypePrefix` if you changed it.
+  `NatsSubjectValidator.IsValidToken` checks a single value, such as an organization or an aggregate ID, against the
+  token rules.
+
+```csharp
+using Escendit.Orleans.Streaming.Nats.CloudEvents;
+using Escendit.Orleans.Streaming.Nats.Conventions;
+
+var envelope = new CloudEventEnvelopeValidator(requireTraceParent: false);
+var subject = new NatsSubjectValidator();
+
+foreach (var cloudEvent in batch)
+{
+    var violations = envelope.Validate(cloudEvent).Violations.Concat(subject.Validate(cloudEvent).Violations);
+    if (violations.Any())
+    {
+        // For example: "CloudEvent attribute 'partitionkey' is missing."
+        throw new InvalidOperationException(string.Join(" ", violations));
+    }
+}
+```
+
+Both results list every violation, not only the first, as a `CloudEventViolation`: the attribute name and a
+`CloudEventViolationKind` (`Missing`, `Empty`, `WrongType`, or `InvalidFormat`). A missing or blank attribute that
+both validators check is reported by both. A violation's description names the attribute, never its value, so it's
+safe to log. Later versions may add kinds.
+
+The mapping check (4) is `ICloudEventStreamIdMapper.GetStreamId`, which you can call yourself, for example on
+`DefaultCloudEventStreamIdMapper`. The organization check (3) depends on the stream you publish to.
 
 ### Dead letters and tracing
 

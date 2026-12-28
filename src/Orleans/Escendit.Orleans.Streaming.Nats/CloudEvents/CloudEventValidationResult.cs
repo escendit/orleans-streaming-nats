@@ -4,12 +4,13 @@
 namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 /// <summary>
-/// The result of <see cref="CloudEventEnvelopeValidator.Validate(CloudNative.CloudEvents.CloudEvent)"/>: every
-/// violation, not only the first.
+/// The result of <see cref="CloudEventEnvelopeValidator.Validate(CloudNative.CloudEvents.CloudEvent)"/> and
+/// <see cref="Conventions.NatsSubjectValidator.Validate(CloudNative.CloudEvents.CloudEvent)"/>: every violation, not
+/// only the first.
 /// </summary>
-internal sealed class CloudEventEnvelopeValidationResult
+public sealed class CloudEventValidationResult
 {
-    private CloudEventEnvelopeValidationResult(IReadOnlyList<CloudEventEnvelopeViolation> violations)
+    private CloudEventValidationResult(IReadOnlyList<CloudEventViolation> violations)
     {
         Violations = violations;
     }
@@ -18,7 +19,7 @@ internal sealed class CloudEventEnvelopeValidationResult
     /// Gets the result of a valid event.
     /// </summary>
     /// <value>A result without violations.</value>
-    public static CloudEventEnvelopeValidationResult Valid { get; } = new([]);
+    public static CloudEventValidationResult Valid { get; } = new([]);
 
     /// <summary>
     /// Gets a value indicating whether the event is valid.
@@ -30,7 +31,7 @@ internal sealed class CloudEventEnvelopeValidationResult
     /// Gets the violations.
     /// </summary>
     /// <value>The violations, in the order the validator checks the attributes; empty if the event is valid.</value>
-    public IReadOnlyList<CloudEventEnvelopeViolation> Violations { get; }
+    public IReadOnlyList<CloudEventViolation> Violations { get; }
 
     /// <summary>
     /// Creates the result for a list of violations.
@@ -38,6 +39,6 @@ internal sealed class CloudEventEnvelopeValidationResult
     /// <param name="violations">The violations, or <see langword="null"/> if there are none. The validator only
     /// creates the list when it adds a violation, so a list is never empty.</param>
     /// <returns>The result; <see cref="Valid"/> if there are no violations.</returns>
-    internal static CloudEventEnvelopeValidationResult FromViolations(List<CloudEventEnvelopeViolation>? violations) =>
+    internal static CloudEventValidationResult FromViolations(List<CloudEventViolation>? violations) =>
         violations is null ? Valid : new(violations.AsReadOnly());
 }

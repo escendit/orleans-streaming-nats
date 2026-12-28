@@ -4,11 +4,14 @@
 namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 /// <summary>
-/// A CloudEvent attribute that the envelope checks, and what is wrong with it.
+/// A CloudEvent attribute that a validator checks, and what is wrong with it.
 /// </summary>
+/// <remarks>
+/// Only the validators create violations; <see langword="default"/> has no <see cref="AttributeName"/>.
+/// </remarks>
 /// <param name="AttributeName">The name of the attribute, for example <c>partitionkey</c>.</param>
 /// <param name="Kind">What is wrong with the attribute.</param>
-internal readonly record struct CloudEventEnvelopeViolation(string AttributeName, CloudEventEnvelopeViolationKind Kind)
+public readonly record struct CloudEventViolation(string AttributeName, CloudEventViolationKind Kind)
 {
     /// <summary>
     /// Describes the violation. The description names the attribute, never its value, so it is safe to log.
@@ -16,12 +19,12 @@ internal readonly record struct CloudEventEnvelopeViolation(string AttributeName
     /// <returns>The description, for example <c>CloudEvent attribute 'partitionkey' is missing.</c>.</returns>
     public override string ToString() => $"CloudEvent attribute '{AttributeName}' {Describe(Kind)}.";
 
-    private static string Describe(CloudEventEnvelopeViolationKind kind) => kind switch
+    private static string Describe(CloudEventViolationKind kind) => kind switch
     {
-        CloudEventEnvelopeViolationKind.Missing => "is missing",
-        CloudEventEnvelopeViolationKind.Empty => "is empty",
-        CloudEventEnvelopeViolationKind.WrongType => "has the wrong type",
-        CloudEventEnvelopeViolationKind.InvalidFormat => "has the wrong format",
+        CloudEventViolationKind.Missing => "is missing",
+        CloudEventViolationKind.Empty => "is empty",
+        CloudEventViolationKind.WrongType => "has the wrong type",
+        CloudEventViolationKind.InvalidFormat => "has the wrong format",
         _ => "is invalid",
     };
 }

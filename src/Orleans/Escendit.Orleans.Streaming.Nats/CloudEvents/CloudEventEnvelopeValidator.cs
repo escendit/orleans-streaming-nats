@@ -12,6 +12,13 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// </summary>
 /// <remarks>
 /// <para>
+/// The provider checks every event it publishes with this validator, with <c>traceparent</c> optional, and rejects
+/// an invalid event with an <see cref="ArgumentException"/>. To check an event the same way before you publish it,
+/// use <c>new CloudEventEnvelopeValidator(requireTraceParent: false)</c>. A valid envelope doesn't mean that the
+/// event will be published: the provider also checks that the <c>organization</c> is the stream's, that the event
+/// maps to the stream, and that its attributes make a valid NATS subject.
+/// </para>
+/// <para>
 /// The validator checks, in this order: <c>id</c>, <c>source</c>, <c>type</c>, <c>time</c>, <c>datacontenttype</c>,
 /// <c>dataschema</c>, <c>subject</c>, and the extensions <c>partitionkey</c>, <c>organization</c>,
 /// <c>traceparent</c>, and <c>correlationid</c>. <c>traceparent</c> may be missing only when
@@ -20,7 +27,7 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// <para>
 /// <c>correlationid</c> is optional: an event without it is valid, and the validator checks it only when it's set.
 /// It has no format rule, because the edge decides the format: any non-blank string is valid, including an id that
-/// isn't a W3C <c>traceparent</c>. See <see cref="CloudEventAttributes.CorrelationId"/>.
+/// isn't a W3C <c>traceparent</c>.
 /// </para>
 /// <para>
 /// Every other attribute must be set. The string attributes must not be empty or whitespace only, and the extensions
@@ -36,11 +43,11 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// doesn't check the <c>-</c> delimiters, so the validator checks them itself.
 /// </para>
 /// <para>
-/// The validator doesn't check other formats, such as the <c>type</c> prefix or subject tokens.
-/// <see cref="NatsSubjectBuilder"/> checks the values that go into the NATS subject.
+/// The validator doesn't check other formats, such as the <c>type</c> prefix or subject tokens:
+/// <see cref="NatsSubjectValidator"/> checks the values that go into the NATS subject.
 /// </para>
 /// </remarks>
-internal sealed class CloudEventEnvelopeValidator
+public sealed class CloudEventEnvelopeValidator
 {
     /// <summary>
     /// The delimiter between the fields of a W3C <c>traceparent</c>: <c>{version}-{trace-id}-{parent-id}-{flags}</c>.
@@ -65,9 +72,9 @@ internal sealed class CloudEventEnvelopeValidator
     /// <summary>
     /// Initializes a new instance of the <see cref="CloudEventEnvelopeValidator"/> class.
     /// </summary>
-    /// <param name="requireTraceParent">Whether <c>traceparent</c> is required. The publish path passes
-    /// <see langword="false"/> because it sets a missing <c>traceparent</c> itself. A <c>traceparent</c> that is set
-    /// is checked either way.</param>
+    /// <param name="requireTraceParent">Whether <c>traceparent</c> is required. Defaults to <see langword="true"/>.
+    /// The provider's publish path passes <see langword="false"/> because it sets a missing <c>traceparent</c>
+    /// itself. A <c>traceparent</c> that is set is checked either way.</param>
     public CloudEventEnvelopeValidator(bool requireTraceParent = true)
     {
         RequireTraceParent = requireTraceParent;
@@ -85,12 +92,12 @@ internal sealed class CloudEventEnvelopeValidator
     /// <param name="cloudEvent">The CloudEvent.</param>
     /// <returns>The result, with every violation in the order the attributes are checked.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="cloudEvent"/> is <see langword="null"/>.</exception>
-    public CloudEventEnvelopeValidationResult Validate(CloudEvent cloudEvent)
+    public CloudEventValidationResult Validate(CloudEvent cloudEvent)
     {
         ArgumentNullException.ThrowIfNull(cloudEvent);
 
         var specVersion = cloudEvent.SpecVersion;
-        List<CloudEventEnvelopeViolation>? violations = null;
+        List<CloudEventViolation>? violations = null;
 
         CheckString(cloudEvent, specVersion.IdAttribute.Name, ref violations);
         CheckSet(cloudEvent, specVersion.SourceAttribute.Name, ref violations);
@@ -109,17 +116,57 @@ internal sealed class CloudEventEnvelopeValidator
 
         CheckOptionalString(cloudEvent, CloudEventAttributes.CorrelationId, ref violations);
 
-        return CloudEventEnvelopeValidationResult.FromViolations(violations);
+        return CloudEventValidationResult.FromViolations(violations);
     }
+
+    /// <summary>
+    /// Checks that an attribute is set to a non-blank string, and adds a violation if it isn't.
+    /// </summary>
+    /// <param name="cloudEvent">The CloudEvent.</param>
+    /// <param name="attributeName">The name of the attribute.</param>
+    /// <param name="violations">The violations; created when the first violation is added.</param>
+    /// <returns>The value if it's a non-blank string; otherwise, <see langword="null"/>.</returns>
+    internal static string? CheckString(
+        CloudEvent cloudEvent,
+        string attributeName,
+        ref List<CloudEventViolation>? violations)
+    {
+        switch (cloudEvent[attributeName])
+        {
+            case null:
+                Add(ref violations, attributeName, CloudEventViolationKind.Missing);
+                return null;
+            case string value when string.IsNullOrWhiteSpace(value):
+                Add(ref violations, attributeName, CloudEventViolationKind.Empty);
+                return null;
+            case string value:
+                return value;
+            default:
+                Add(ref violations, attributeName, CloudEventViolationKind.WrongType);
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// Adds a violation, and creates the list if it's the first.
+    /// </summary>
+    /// <param name="violations">The violations.</param>
+    /// <param name="attributeName">The name of the attribute.</param>
+    /// <param name="kind">What is wrong with the attribute.</param>
+    internal static void Add(
+        ref List<CloudEventViolation>? violations,
+        string attributeName,
+        CloudEventViolationKind kind) =>
+        (violations ??= []).Add(new(attributeName, kind));
 
     private static void CheckSet(
         CloudEvent cloudEvent,
         string attributeName,
-        ref List<CloudEventEnvelopeViolation>? violations)
+        ref List<CloudEventViolation>? violations)
     {
         if (cloudEvent[attributeName] is null)
         {
-            Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Missing);
+            Add(ref violations, attributeName, CloudEventViolationKind.Missing);
         }
     }
 
@@ -129,7 +176,7 @@ internal sealed class CloudEventEnvelopeValidator
     private static void CheckOptionalString(
         CloudEvent cloudEvent,
         string attributeName,
-        ref List<CloudEventEnvelopeViolation>? violations)
+        ref List<CloudEventViolation>? violations)
     {
         if (cloudEvent[attributeName] is not null)
         {
@@ -137,12 +184,12 @@ internal sealed class CloudEventEnvelopeValidator
         }
     }
 
-    private static void CheckTraceParent(CloudEvent cloudEvent, ref List<CloudEventEnvelopeViolation>? violations)
+    private static void CheckTraceParent(CloudEvent cloudEvent, ref List<CloudEventViolation>? violations)
     {
         if (CheckString(cloudEvent, CloudEventAttributes.TraceParent, ref violations) is { } traceParent
             && !IsW3CTraceParent(traceParent))
         {
-            Add(ref violations, CloudEventAttributes.TraceParent, CloudEventEnvelopeViolationKind.InvalidFormat);
+            Add(ref violations, CloudEventAttributes.TraceParent, CloudEventViolationKind.InvalidFormat);
         }
     }
 
@@ -151,35 +198,4 @@ internal sealed class CloudEventEnvelopeValidator
         && traceParent[TraceIdDelimiterIndex] == TraceParentDelimiter
         && traceParent[SpanIdDelimiterIndex] == TraceParentDelimiter
         && traceParent[FlagsDelimiterIndex] == TraceParentDelimiter;
-
-    /// <summary>
-    /// Checks that an attribute is set to a non-blank string, and adds a violation if it isn't.
-    /// </summary>
-    /// <returns>The value if it's a non-blank string; otherwise, <see langword="null"/>.</returns>
-    private static string? CheckString(
-        CloudEvent cloudEvent,
-        string attributeName,
-        ref List<CloudEventEnvelopeViolation>? violations)
-    {
-        switch (cloudEvent[attributeName])
-        {
-            case null:
-                Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Missing);
-                return null;
-            case string value when string.IsNullOrWhiteSpace(value):
-                Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.Empty);
-                return null;
-            case string value:
-                return value;
-            default:
-                Add(ref violations, attributeName, CloudEventEnvelopeViolationKind.WrongType);
-                return null;
-        }
-    }
-
-    private static void Add(
-        ref List<CloudEventEnvelopeViolation>? violations,
-        string attributeName,
-        CloudEventEnvelopeViolationKind kind) =>
-        (violations ??= []).Add(new(attributeName, kind));
 }
