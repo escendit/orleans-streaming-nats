@@ -50,7 +50,8 @@ The partition is `FNV-1a-32(UTF-8 bytes of partitionkey) mod 32`. Test vector:
 `events.6.org-01.sales.order.placed.v1.order-12345`.
 
 To check an event before publishing it, with the same rules the provider applies, use
-`new CloudEventEnvelopeValidator(requireTraceParent: false).Validate(cloudEvent)`. The result lists every violation.
+`new CloudEventEnvelopeValidator(requireTraceParent: false).Validate(cloudEvent)` for the envelope and
+`new NatsSubjectValidator().Validate(cloudEvent)` for the subject. Each result lists every violation.
 
 ## Documentation
 

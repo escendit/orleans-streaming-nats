@@ -5,6 +5,7 @@ namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 using System.Diagnostics;
 using CloudNative.CloudEvents;
+using Escendit.Orleans.Streaming.Nats.Conventions;
 
 /// <summary>
 /// Checks that a CloudEvent has every attribute the provider needs, and reports every violation, not only the first.
@@ -42,7 +43,8 @@ using CloudNative.CloudEvents;
 /// doesn't check the <c>-</c> delimiters, so the validator checks them itself.
 /// </para>
 /// <para>
-/// The validator doesn't check other formats, such as the <c>type</c> prefix or subject tokens.
+/// The validator doesn't check other formats, such as the <c>type</c> prefix or subject tokens:
+/// <see cref="NatsSubjectValidator"/> checks the values that go into the NATS subject.
 /// </para>
 /// </remarks>
 public sealed class CloudEventEnvelopeValidator
@@ -117,6 +119,46 @@ public sealed class CloudEventEnvelopeValidator
         return CloudEventValidationResult.FromViolations(violations);
     }
 
+    /// <summary>
+    /// Checks that an attribute is set to a non-blank string, and adds a violation if it isn't.
+    /// </summary>
+    /// <param name="cloudEvent">The CloudEvent.</param>
+    /// <param name="attributeName">The name of the attribute.</param>
+    /// <param name="violations">The violations; created when the first violation is added.</param>
+    /// <returns>The value if it's a non-blank string; otherwise, <see langword="null"/>.</returns>
+    internal static string? CheckString(
+        CloudEvent cloudEvent,
+        string attributeName,
+        ref List<CloudEventViolation>? violations)
+    {
+        switch (cloudEvent[attributeName])
+        {
+            case null:
+                Add(ref violations, attributeName, CloudEventViolationKind.Missing);
+                return null;
+            case string value when string.IsNullOrWhiteSpace(value):
+                Add(ref violations, attributeName, CloudEventViolationKind.Empty);
+                return null;
+            case string value:
+                return value;
+            default:
+                Add(ref violations, attributeName, CloudEventViolationKind.WrongType);
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// Adds a violation, and creates the list if it's the first.
+    /// </summary>
+    /// <param name="violations">The violations.</param>
+    /// <param name="attributeName">The name of the attribute.</param>
+    /// <param name="kind">What is wrong with the attribute.</param>
+    internal static void Add(
+        ref List<CloudEventViolation>? violations,
+        string attributeName,
+        CloudEventViolationKind kind) =>
+        (violations ??= []).Add(new(attributeName, kind));
+
     private static void CheckSet(
         CloudEvent cloudEvent,
         string attributeName,
@@ -156,35 +198,4 @@ public sealed class CloudEventEnvelopeValidator
         && traceParent[TraceIdDelimiterIndex] == TraceParentDelimiter
         && traceParent[SpanIdDelimiterIndex] == TraceParentDelimiter
         && traceParent[FlagsDelimiterIndex] == TraceParentDelimiter;
-
-    /// <summary>
-    /// Checks that an attribute is set to a non-blank string, and adds a violation if it isn't.
-    /// </summary>
-    /// <returns>The value if it's a non-blank string; otherwise, <see langword="null"/>.</returns>
-    private static string? CheckString(
-        CloudEvent cloudEvent,
-        string attributeName,
-        ref List<CloudEventViolation>? violations)
-    {
-        switch (cloudEvent[attributeName])
-        {
-            case null:
-                Add(ref violations, attributeName, CloudEventViolationKind.Missing);
-                return null;
-            case string value when string.IsNullOrWhiteSpace(value):
-                Add(ref violations, attributeName, CloudEventViolationKind.Empty);
-                return null;
-            case string value:
-                return value;
-            default:
-                Add(ref violations, attributeName, CloudEventViolationKind.WrongType);
-                return null;
-        }
-    }
-
-    private static void Add(
-        ref List<CloudEventViolation>? violations,
-        string attributeName,
-        CloudEventViolationKind kind) =>
-        (violations ??= []).Add(new(attributeName, kind));
 }

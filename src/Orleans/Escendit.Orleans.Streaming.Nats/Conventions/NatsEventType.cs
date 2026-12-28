@@ -19,6 +19,32 @@ internal static class NatsEventType
     private const int TokenCount = 4;
 
     /// <summary>
+    /// What is wrong with an event type.
+    /// </summary>
+    private enum EventTypeViolation
+    {
+        /// <summary>
+        /// Nothing: the event type is valid.
+        /// </summary>
+        None,
+
+        /// <summary>
+        /// It doesn't have exactly four tokens.
+        /// </summary>
+        Shape,
+
+        /// <summary>
+        /// A token isn't a valid subject token.
+        /// </summary>
+        Token,
+
+        /// <summary>
+        /// The last token isn't <c>v{major}</c>.
+        /// </summary>
+        MajorVersion,
+    }
+
+    /// <summary>
     /// Returns the event type: the type without its prefix, after checking that it is
     /// <c>{domain}.{entity}.{event}.v{major}</c>.
     /// </summary>
@@ -29,41 +55,36 @@ internal static class NatsEventType
     /// <exception cref="ArgumentException"><paramref name="type"/> is invalid.</exception>
     public static ReadOnlySpan<char> Parse(string type, string typePrefix, string paramName)
     {
+        var violation = GetViolation(type, typePrefix);
+        if (violation is not null)
+        {
+            throw new ArgumentException(violation, paramName);
+        }
+
+        return type.AsSpan(typePrefix.Length);
+    }
+
+    /// <summary>
+    /// Describes why a CloudEvent <c>type</c> is invalid: why it doesn't start with the prefix, or isn't
+    /// <c>{domain}.{entity}.{event}.v{major}</c> after it.
+    /// </summary>
+    /// <param name="type">The CloudEvent <c>type</c>.</param>
+    /// <param name="typePrefix">The prefix the type must start with.</param>
+    /// <returns>The reason, which names the type, or <see langword="null"/> if the type is valid.</returns>
+    public static string? GetViolation(string type, string typePrefix)
+    {
         if (!type.StartsWith(typePrefix, StringComparison.Ordinal))
         {
-            throw new ArgumentException(
-                $"CloudEvent type '{type}' does not start with the type prefix '{typePrefix}'.",
-                paramName);
+            return $"CloudEvent type '{type}' does not start with the type prefix '{typePrefix}'.";
         }
 
-        var eventType = type.AsSpan(typePrefix.Length);
-
-        // One more slot than needed: a type with too many tokens fills it, so the count shows the excess.
-        Span<Range> tokens = stackalloc Range[TokenCount + 1];
-        if (eventType.Split(tokens, SubjectToken.Separator) != TokenCount)
+        return Check(type.AsSpan(typePrefix.Length), out var tokenViolation, out _, out _) switch
         {
-            throw new ArgumentException(
-                $"CloudEvent type '{type}' must be '{typePrefix}<domain>.<entity>.<event>.v<major>'.",
-                paramName);
-        }
-
-        foreach (var token in tokens[..TokenCount])
-        {
-            var violation = SubjectToken.GetViolation(eventType[token]);
-            if (violation is not null)
-            {
-                throw new ArgumentException($"CloudEvent type '{type}' has a token that {violation}.", paramName);
-            }
-        }
-
-        if (!IsMajorVersion(eventType[tokens[TokenCount - 1]]))
-        {
-            throw new ArgumentException(
-                $"CloudEvent type '{type}' must end with '.v<major>', where <major> is an ASCII number without leading zeros.",
-                paramName);
-        }
-
-        return eventType;
+            EventTypeViolation.None => null,
+            EventTypeViolation.Shape => $"CloudEvent type '{type}' must be '{typePrefix}<domain>.<entity>.<event>.v<major>'.",
+            EventTypeViolation.Token => $"CloudEvent type '{type}' has a token that {tokenViolation}.",
+            _ => $"CloudEvent type '{type}' must end with '.v<major>', where <major> is an ASCII number without leading zeros.",
+        };
     }
 
     /// <summary>
@@ -75,33 +96,53 @@ internal static class NatsEventType
     /// <param name="entity">The range of the entity in <paramref name="eventType"/>.</param>
     /// <returns><see langword="true"/> if <paramref name="eventType"/> is valid; otherwise,
     /// <see langword="false"/>.</returns>
-    public static bool TryGetDomainAndEntity(ReadOnlySpan<char> eventType, out Range domain, out Range entity)
+    public static bool TryGetDomainAndEntity(ReadOnlySpan<char> eventType, out Range domain, out Range entity) =>
+        Check(eventType, out _, out domain, out entity) == EventTypeViolation.None;
+
+    /// <summary>
+    /// Checks that an event type is <c>{domain}.{entity}.{event}.v{major}</c>. The one check behind
+    /// <see cref="Parse"/>, <see cref="GetViolation"/>, and <see cref="TryGetDomainAndEntity"/>.
+    /// </summary>
+    /// <param name="eventType">The event type: a CloudEvent <c>type</c> without its prefix.</param>
+    /// <param name="tokenViolation">Why the first invalid token is invalid, for <see cref="EventTypeViolation.Token"/>;
+    /// otherwise, <see langword="null"/>.</param>
+    /// <param name="domain">The range of the domain, if the event type is valid.</param>
+    /// <param name="entity">The range of the entity, if the event type is valid.</param>
+    /// <returns>What is wrong with the event type.</returns>
+    private static EventTypeViolation Check(
+        ReadOnlySpan<char> eventType,
+        out string? tokenViolation,
+        out Range domain,
+        out Range entity)
     {
+        tokenViolation = null;
         domain = default;
         entity = default;
 
+        // One more slot than needed: a type with too many tokens fills it, so the count shows the excess.
         Span<Range> tokens = stackalloc Range[TokenCount + 1];
         if (eventType.Split(tokens, SubjectToken.Separator) != TokenCount)
         {
-            return false;
+            return EventTypeViolation.Shape;
         }
 
         foreach (var token in tokens[..TokenCount])
         {
-            if (SubjectToken.GetViolation(eventType[token]) is not null)
+            tokenViolation = SubjectToken.GetViolation(eventType[token]);
+            if (tokenViolation is not null)
             {
-                return false;
+                return EventTypeViolation.Token;
             }
         }
 
         if (!IsMajorVersion(eventType[tokens[TokenCount - 1]]))
         {
-            return false;
+            return EventTypeViolation.MajorVersion;
         }
 
         domain = tokens[0];
         entity = tokens[1];
-        return true;
+        return EventTypeViolation.None;
     }
 
     private static bool IsMajorVersion(ReadOnlySpan<char> token)

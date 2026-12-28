@@ -4,8 +4,9 @@
 namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 /// <summary>
-/// The result of <see cref="CloudEventEnvelopeValidator.Validate(CloudNative.CloudEvents.CloudEvent)"/>: every
-/// violation, not only the first.
+/// The result of <see cref="CloudEventEnvelopeValidator.Validate(CloudNative.CloudEvents.CloudEvent)"/> and
+/// <see cref="Conventions.NatsSubjectValidator.Validate(CloudNative.CloudEvents.CloudEvent)"/>: every violation, not
+/// only the first.
 /// </summary>
 public sealed class CloudEventValidationResult
 {

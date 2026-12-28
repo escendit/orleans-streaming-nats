@@ -8,6 +8,7 @@ using System.Text.Json;
 using CloudNative.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.CloudEvents;
 using Escendit.Orleans.Streaming.Nats.Configuration;
+using Escendit.Orleans.Streaming.Nats.Conventions;
 using Escendit.Orleans.Streaming.Nats.Mapping;
 using Escendit.Orleans.Streaming.Nats.Provider;
 using global::Orleans.Providers.Streams.Common;
@@ -646,6 +647,33 @@ public sealed class NatsQueueAdapterTests : IDisposable
         Assert.False(validation.IsValid);
         var entry = Assert.Single(_logger.Entries);
         Assert.Equal(PublishRejectionReason.Envelope, entry.Properties["Reason"]);
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
+    /// An event that <see cref="NatsSubjectValidator"/> rejects, and that a custom mapper lets through, is rejected by
+    /// the adapter with the reason <see cref="PublishRejectionReason.Subject"/>, and nothing is published.
+    /// </summary>
+    /// <param name="organization">The <c>organization</c> extension.</param>
+    /// <param name="subject">The CloudEvent <c>subject</c>.</param>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Theory]
+    [InlineData(DottedOrganization, AggregateId)]
+    [InlineData(Organization, "order.12345")]
+    public async Task EventTheSubjectValidatorRejectsIsRejectedAsSubject(string organization, string subject)
+    {
+        var stream = StreamId.Create(PlacedNamespace, $"{organization}/{subject}");
+        var adapter = CreateAdapter(streamIdMapper: new FixedStreamIdMapper(stream));
+        var cloudEvent = CreateEvent(organization: organization, partitionKey: $"{organization}/sales/order/{subject}");
+        cloudEvent.Subject = subject;
+        var validation = new NatsSubjectValidator().Validate(cloudEvent);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => adapter.QueueMessageBatchAsync(stream, [cloudEvent], null, []));
+
+        Assert.False(validation.IsValid);
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(PublishRejectionReason.Subject, entry.Properties["Reason"]);
         Assert.Empty(_publisher.Published);
     }
 
