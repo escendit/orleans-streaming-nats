@@ -7,7 +7,7 @@ namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 /// The result of <see cref="CloudEventEnvelopeValidator.Validate(CloudNative.CloudEvents.CloudEvent)"/>: every
 /// violation, not only the first.
 /// </summary>
-internal sealed class CloudEventValidationResult
+public sealed class CloudEventValidationResult
 {
     private CloudEventValidationResult(IReadOnlyList<CloudEventViolation> violations)
     {

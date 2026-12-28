@@ -1,1 +1,28 @@
 #nullable enable
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventEnvelopeValidator
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventEnvelopeValidator.CloudEventEnvelopeValidator(bool requireTraceParent = true) -> void
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventEnvelopeValidator.RequireTraceParent.get -> bool
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventEnvelopeValidator.Validate(CloudNative.CloudEvents.CloudEvent! cloudEvent) -> Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventValidationResult!
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventValidationResult
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventValidationResult.IsValid.get -> bool
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventValidationResult.Violations.get -> System.Collections.Generic.IReadOnlyList<Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation>!
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.AttributeName.get -> string!
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.AttributeName.init -> void
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.CloudEventViolation() -> void
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.CloudEventViolation(string! AttributeName, Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind Kind) -> void
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.Deconstruct(out string! AttributeName, out Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind Kind) -> void
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.Equals(Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation other) -> bool
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.Kind.get -> Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.Kind.init -> void
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind.Empty = 1 -> Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind.InvalidFormat = 3 -> Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind.Missing = 0 -> Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind
+Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind.WrongType = 2 -> Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolationKind
+override Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.GetHashCode() -> int
+override Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.ToString() -> string!
+static Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventValidationResult.Valid.get -> Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventValidationResult!
+static Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.operator !=(Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation left, Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation right) -> bool
+static Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.operator ==(Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation left, Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation right) -> bool
+~override Escendit.Orleans.Streaming.Nats.CloudEvents.CloudEventViolation.Equals(object obj) -> bool

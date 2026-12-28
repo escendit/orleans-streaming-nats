@@ -5,12 +5,18 @@ namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 using System.Diagnostics;
 using CloudNative.CloudEvents;
-using Escendit.Orleans.Streaming.Nats.Conventions;
 
 /// <summary>
 /// Checks that a CloudEvent has every attribute the provider needs, and reports every violation, not only the first.
 /// </summary>
 /// <remarks>
+/// <para>
+/// The provider checks every event it publishes with this validator, with <c>traceparent</c> optional, and rejects
+/// an invalid event with an <see cref="ArgumentException"/>. To check an event the same way before you publish it,
+/// use <c>new CloudEventEnvelopeValidator(requireTraceParent: false)</c>. A valid envelope doesn't mean that the
+/// event will be published: the provider also checks that the <c>organization</c> is the stream's, that the event
+/// maps to the stream, and that its attributes make a valid NATS subject.
+/// </para>
 /// <para>
 /// The validator checks, in this order: <c>id</c>, <c>source</c>, <c>type</c>, <c>time</c>, <c>datacontenttype</c>,
 /// <c>dataschema</c>, <c>subject</c>, and the extensions <c>partitionkey</c>, <c>organization</c>,
@@ -20,7 +26,7 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// <para>
 /// <c>correlationid</c> is optional: an event without it is valid, and the validator checks it only when it's set.
 /// It has no format rule, because the edge decides the format: any non-blank string is valid, including an id that
-/// isn't a W3C <c>traceparent</c>. See <see cref="CloudEventAttributes.CorrelationId"/>.
+/// isn't a W3C <c>traceparent</c>.
 /// </para>
 /// <para>
 /// Every other attribute must be set. The string attributes must not be empty or whitespace only, and the extensions
@@ -37,10 +43,9 @@ using Escendit.Orleans.Streaming.Nats.Conventions;
 /// </para>
 /// <para>
 /// The validator doesn't check other formats, such as the <c>type</c> prefix or subject tokens.
-/// <see cref="NatsSubjectBuilder"/> checks the values that go into the NATS subject.
 /// </para>
 /// </remarks>
-internal sealed class CloudEventEnvelopeValidator
+public sealed class CloudEventEnvelopeValidator
 {
     /// <summary>
     /// The delimiter between the fields of a W3C <c>traceparent</c>: <c>{version}-{trace-id}-{parent-id}-{flags}</c>.
@@ -65,9 +70,9 @@ internal sealed class CloudEventEnvelopeValidator
     /// <summary>
     /// Initializes a new instance of the <see cref="CloudEventEnvelopeValidator"/> class.
     /// </summary>
-    /// <param name="requireTraceParent">Whether <c>traceparent</c> is required. The publish path passes
-    /// <see langword="false"/> because it sets a missing <c>traceparent</c> itself. A <c>traceparent</c> that is set
-    /// is checked either way.</param>
+    /// <param name="requireTraceParent">Whether <c>traceparent</c> is required. Defaults to <see langword="true"/>.
+    /// The provider's publish path passes <see langword="false"/> because it sets a missing <c>traceparent</c>
+    /// itself. A <c>traceparent</c> that is set is checked either way.</param>
     public CloudEventEnvelopeValidator(bool requireTraceParent = true)
     {
         RequireTraceParent = requireTraceParent;

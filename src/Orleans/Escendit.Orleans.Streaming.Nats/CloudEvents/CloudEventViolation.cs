@@ -4,11 +4,14 @@
 namespace Escendit.Orleans.Streaming.Nats.CloudEvents;
 
 /// <summary>
-/// A CloudEvent attribute that the envelope checks, and what is wrong with it.
+/// A CloudEvent attribute that a validator checks, and what is wrong with it.
 /// </summary>
+/// <remarks>
+/// Only the validators create violations; <see langword="default"/> has no <see cref="AttributeName"/>.
+/// </remarks>
 /// <param name="AttributeName">The name of the attribute, for example <c>partitionkey</c>.</param>
 /// <param name="Kind">What is wrong with the attribute.</param>
-internal readonly record struct CloudEventViolation(string AttributeName, CloudEventViolationKind Kind)
+public readonly record struct CloudEventViolation(string AttributeName, CloudEventViolationKind Kind)
 {
     /// <summary>
     /// Describes the violation. The description names the attribute, never its value, so it is safe to log.

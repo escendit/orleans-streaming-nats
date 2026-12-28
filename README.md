@@ -178,6 +178,8 @@ Test vector, which every implementation must pass: `org-01/sales/order/order-123
   extensions `partitionkey` and `organization`. String values must not be empty or white space.
 - **Optional extensions:** `traceparent` and `tracestate` (W3C Trace Context; a `traceparent` must be valid if it's
   set), `correlationid`, `causationid`, `authtype` and `authid`, and `dataref`.
+- To check an event against these rules before publishing it, see
+  [Checking events before publishing](#checking-events-before-publishing).
 
 ### Deduplication
 
@@ -209,6 +211,36 @@ Before publishing a batch, the provider checks every event, and publishes none i
 5. The attributes make a valid subject; otherwise `ArgumentException`.
 
 Rejected events are logged and counted by reason, without their data, organization, or aggregate ID.
+
+### Checking events before publishing
+
+A publisher that retries a failed batch until it succeeds can check its events first, with the same validator the
+provider uses, so one event the provider can't accept doesn't stop it for good. `CloudEventEnvelopeValidator` makes
+check 2 above. Pass `requireTraceParent: false` to check exactly what the provider checks: it sets a missing
+`traceparent` itself. The default, `true`, also requires `traceparent`.
+
+```csharp
+using Escendit.Orleans.Streaming.Nats.CloudEvents;
+
+var validator = new CloudEventEnvelopeValidator(requireTraceParent: false);
+
+foreach (var cloudEvent in batch)
+{
+    var result = validator.Validate(cloudEvent);
+    if (!result.IsValid)
+    {
+        // For example: "CloudEvent attribute 'partitionkey' is missing."
+        throw new InvalidOperationException(string.Join(" ", result.Violations));
+    }
+}
+```
+
+The result lists every violation, not only the first, as a `CloudEventViolation`: the attribute name and a
+`CloudEventViolationKind` (`Missing`, `Empty`, `WrongType`, or `InvalidFormat`). A violation's description names the
+attribute, never its value, so it's safe to log. Later versions may add kinds.
+
+The mapping check (4) is `ICloudEventStreamIdMapper.GetStreamId`, which you can call yourself, for example on
+`DefaultCloudEventStreamIdMapper`. The organization check (3) depends on the stream you publish to.
 
 ### Dead letters and tracing
 

@@ -149,6 +149,25 @@ public class CloudEventEnvelopeValidatorTests
     ];
 
     /// <summary>
+    /// Gets the types a publisher outside this assembly uses to check an event before it publishes it.
+    /// </summary>
+    /// <returns>The types.</returns>
+    public static TheoryData<Type> ValidationTypes() =>
+    [
+        typeof(CloudEventEnvelopeValidator),
+        typeof(CloudEventValidationResult),
+        typeof(CloudEventViolation),
+        typeof(CloudEventViolationKind),
+    ];
+
+    /// <summary>
+    /// Gets the name of every violation kind, so a kind that is added later gets a case in
+    /// <see cref="EveryViolationKindIsReported(string)"/>.
+    /// </summary>
+    /// <returns>The kind names.</returns>
+    public static TheoryData<string> ViolationKinds() => [.. Enum.GetNames<CloudEventViolationKind>()];
+
+    /// <summary>
     /// An event with every required attribute is valid.
     /// </summary>
     [Fact]
@@ -589,6 +608,78 @@ public class CloudEventEnvelopeValidatorTests
                 new CloudEventViolation(CorrelationId, CloudEventViolationKind.Empty),
             ],
             result.Violations);
+    }
+
+    /// <summary>
+    /// The validator and its result types are public, so a publisher can check an event before it publishes it.
+    /// </summary>
+    /// <param name="type">The type.</param>
+    [Theory]
+    [MemberData(nameof(ValidationTypes))]
+    public void ValidationTypeIsPublic(Type type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        Assert.True(type.IsPublic, $"{type.Name} must be public.");
+    }
+
+    /// <summary>
+    /// Every violation kind is reported for an event that has that problem, and only for that attribute.
+    /// </summary>
+    /// <param name="kindName">The name of the kind.</param>
+    [Theory]
+    [MemberData(nameof(ViolationKinds))]
+    public void EveryViolationKindIsReported(string kindName)
+    {
+        var validator = new CloudEventEnvelopeValidator();
+        var kind = Enum.Parse<CloudEventViolationKind>(kindName);
+        var (cloudEvent, attributeName) = CreateEventWith(kind);
+
+        var result = validator.Validate(cloudEvent);
+
+        Assert.Equal([new CloudEventViolation(attributeName, kind)], result.Violations);
+    }
+
+    /// <summary>
+    /// Creates an event with one violation of a kind.
+    /// </summary>
+    /// <returns>The event, and the attribute that has the violation.</returns>
+    private static (CloudEvent CloudEvent, string AttributeName) CreateEventWith(CloudEventViolationKind kind)
+    {
+        switch (kind)
+        {
+            case CloudEventViolationKind.Missing:
+            {
+                var cloudEvent = CreateCompleteEvent();
+                cloudEvent[PartitionKey] = null;
+                return (cloudEvent, PartitionKey);
+            }
+
+            case CloudEventViolationKind.Empty:
+            {
+                var cloudEvent = CreateCompleteEvent();
+                cloudEvent[Organization] = " ";
+                return (cloudEvent, Organization);
+            }
+
+            case CloudEventViolationKind.WrongType:
+            {
+                var extension = CloudEventAttribute.CreateExtension(PartitionKey, CloudEventAttributeType.Integer);
+                var cloudEvent = CreateCompleteEvent([extension]);
+                cloudEvent[extension] = 6;
+                return (cloudEvent, PartitionKey);
+            }
+
+            case CloudEventViolationKind.InvalidFormat:
+            {
+                var cloudEvent = CreateCompleteEvent();
+                cloudEvent[TraceParent] = "42";
+                return (cloudEvent, TraceParent);
+            }
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind), kind, "Add an event for the new violation kind.");
+        }
     }
 
     private static CloudEvent CreateCompleteEvent(IEnumerable<CloudEventAttribute>? extensionAttributes = null)

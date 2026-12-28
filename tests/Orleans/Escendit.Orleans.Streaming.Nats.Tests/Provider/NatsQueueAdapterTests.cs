@@ -622,6 +622,34 @@ public sealed class NatsQueueAdapterTests : IDisposable
     }
 
     /// <summary>
+    /// An event that the publish path's envelope validator, <see cref="CloudEventEnvelopeValidator"/> with
+    /// <c>traceparent</c> optional, rejects is rejected by the adapter with the reason
+    /// <see cref="PublishRejectionReason.Envelope"/>, and nothing is published. A publisher that checks its events with
+    /// that validator first finds the same events.
+    /// </summary>
+    /// <param name="kindName">The name of the <see cref="CloudEventViolationKind"/> of the event's violation.</param>
+    /// <returns>A task that completes when the test is done.</returns>
+    [Theory]
+    [InlineData(nameof(CloudEventViolationKind.Missing))]
+    [InlineData(nameof(CloudEventViolationKind.Empty))]
+    [InlineData(nameof(CloudEventViolationKind.WrongType))]
+    [InlineData(nameof(CloudEventViolationKind.InvalidFormat))]
+    public async Task EventTheEnvelopeValidatorRejectsIsRejectedAsEnvelope(string kindName)
+    {
+        var adapter = CreateAdapter();
+        var cloudEvent = CreateEventWith(Enum.Parse<CloudEventViolationKind>(kindName));
+        var validation = new CloudEventEnvelopeValidator(requireTraceParent: false).Validate(cloudEvent);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => adapter.QueueMessageBatchAsync(PlacedStream, [cloudEvent], null, []));
+
+        Assert.False(validation.IsValid);
+        var entry = Assert.Single(_logger.Entries);
+        Assert.Equal(PublishRejectionReason.Envelope, entry.Properties["Reason"]);
+        Assert.Empty(_publisher.Published);
+    }
+
+    /// <summary>
     /// A queue that isn't one of the provider's queues has no receiver.
     /// </summary>
     [Fact]
@@ -636,9 +664,10 @@ public sealed class NatsQueueAdapterTests : IDisposable
         string id = EventId,
         string type = PlacedType,
         string organization = Organization,
-        string partitionKey = PartitionKey)
+        string partitionKey = PartitionKey,
+        IEnumerable<CloudEventAttribute>? extensions = null)
     {
-        var cloudEvent = new CloudEvent(CloudEventAttributes.KnownExtensions)
+        var cloudEvent = new CloudEvent(extensions ?? CloudEventAttributes.KnownExtensions)
         {
             Id = id,
             Source = new Uri("urn:escendit:sales"),
@@ -649,9 +678,54 @@ public sealed class NatsQueueAdapterTests : IDisposable
             Subject = AggregateId,
             Data = JsonDocument.Parse(Data).RootElement,
         };
-        cloudEvent[CloudEventAttributes.PartitionKey] = partitionKey;
+        if (cloudEvent.GetAttribute(CloudEventAttributes.PartitionKey)?.Type == CloudEventAttributeType.Integer)
+        {
+            cloudEvent[CloudEventAttributes.PartitionKey] = 6;
+        }
+        else
+        {
+            cloudEvent[CloudEventAttributes.PartitionKey] = partitionKey;
+        }
+
         cloudEvent[CloudEventAttributes.Organization] = organization;
         return cloudEvent;
+    }
+
+    /// <summary>
+    /// Creates an event with one envelope violation of a kind.
+    /// </summary>
+    private static CloudEvent CreateEventWith(CloudEventViolationKind kind)
+    {
+        switch (kind)
+        {
+            case CloudEventViolationKind.Missing:
+            {
+                var cloudEvent = CreateEvent();
+                cloudEvent[CloudEventAttributes.PartitionKey] = null;
+                return cloudEvent;
+            }
+
+            case CloudEventViolationKind.Empty:
+                return CreateEvent(organization: " ");
+
+            case CloudEventViolationKind.WrongType:
+                return CreateEvent(
+                    extensions:
+                    [
+                        CloudEventAttribute.CreateExtension(CloudEventAttributes.PartitionKey, CloudEventAttributeType.Integer),
+                        CloudEventAttribute.CreateExtension(CloudEventAttributes.Organization, CloudEventAttributeType.String),
+                    ]);
+
+            case CloudEventViolationKind.InvalidFormat:
+            {
+                var cloudEvent = CreateEvent();
+                cloudEvent[CloudEventAttributes.TraceParent] = "42";
+                return cloudEvent;
+            }
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind), kind, "Add an event for the new violation kind.");
+        }
     }
 
     private static CloudEvent CreateDottedOrganizationEvent() =>

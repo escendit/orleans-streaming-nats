@@ -49,6 +49,9 @@ The partition is `FNV-1a-32(UTF-8 bytes of partitionkey) mod 32`. Test vector:
 `org-01/sales/order/order-12345` → `0xCFEFF006` → partition `6`, so that event's subject is
 `events.6.org-01.sales.order.placed.v1.order-12345`.
 
+To check an event before publishing it, with the same rules the provider applies, use
+`new CloudEventEnvelopeValidator(requireTraceParent: false).Validate(cloudEvent)`. The result lists every violation.
+
 ## Documentation
 
 - [Conventions](https://github.com/escendit/orleans-streaming-nats#conventions)
