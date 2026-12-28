@@ -727,11 +727,11 @@ public sealed class NatsQueueAdapterTests : IDisposable
         switch (kind)
         {
             case CloudEventViolationKind.Missing:
-            {
-                var cloudEvent = CreateEvent();
-                cloudEvent[CloudEventAttributes.PartitionKey] = null;
-                return cloudEvent;
-            }
+                {
+                    var cloudEvent = CreateEvent();
+                    cloudEvent[CloudEventAttributes.PartitionKey] = null;
+                    return cloudEvent;
+                }
 
             case CloudEventViolationKind.Empty:
                 return CreateEvent(organization: " ");
@@ -745,11 +745,11 @@ public sealed class NatsQueueAdapterTests : IDisposable
                     ]);
 
             case CloudEventViolationKind.InvalidFormat:
-            {
-                var cloudEvent = CreateEvent();
-                cloudEvent[CloudEventAttributes.TraceParent] = "42";
-                return cloudEvent;
-            }
+                {
+                    var cloudEvent = CreateEvent();
+                    cloudEvent[CloudEventAttributes.TraceParent] = "42";
+                    return cloudEvent;
+                }
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind), kind, "Add an event for the new violation kind.");

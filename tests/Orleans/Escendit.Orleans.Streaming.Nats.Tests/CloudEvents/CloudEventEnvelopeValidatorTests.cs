@@ -649,33 +649,33 @@ public class CloudEventEnvelopeValidatorTests
         switch (kind)
         {
             case CloudEventViolationKind.Missing:
-            {
-                var cloudEvent = CreateCompleteEvent();
-                cloudEvent[PartitionKey] = null;
-                return (cloudEvent, PartitionKey);
-            }
+                {
+                    var cloudEvent = CreateCompleteEvent();
+                    cloudEvent[PartitionKey] = null;
+                    return (cloudEvent, PartitionKey);
+                }
 
             case CloudEventViolationKind.Empty:
-            {
-                var cloudEvent = CreateCompleteEvent();
-                cloudEvent[Organization] = " ";
-                return (cloudEvent, Organization);
-            }
+                {
+                    var cloudEvent = CreateCompleteEvent();
+                    cloudEvent[Organization] = " ";
+                    return (cloudEvent, Organization);
+                }
 
             case CloudEventViolationKind.WrongType:
-            {
-                var extension = CloudEventAttribute.CreateExtension(PartitionKey, CloudEventAttributeType.Integer);
-                var cloudEvent = CreateCompleteEvent([extension]);
-                cloudEvent[extension] = 6;
-                return (cloudEvent, PartitionKey);
-            }
+                {
+                    var extension = CloudEventAttribute.CreateExtension(PartitionKey, CloudEventAttributeType.Integer);
+                    var cloudEvent = CreateCompleteEvent([extension]);
+                    cloudEvent[extension] = 6;
+                    return (cloudEvent, PartitionKey);
+                }
 
             case CloudEventViolationKind.InvalidFormat:
-            {
-                var cloudEvent = CreateCompleteEvent();
-                cloudEvent[TraceParent] = "42";
-                return (cloudEvent, TraceParent);
-            }
+                {
+                    var cloudEvent = CreateCompleteEvent();
+                    cloudEvent[TraceParent] = "42";
+                    return (cloudEvent, TraceParent);
+                }
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(kind), kind, "Add an event for the new violation kind.");
